@@ -103,6 +103,7 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
       {app && (
         <section>
           <h2>Приложение</h2>
+          <Toggle label="Сворачивать в трей при закрытии" hint="Музыка и загрузки продолжаются в фоне" checked={app.closeToTray} onChange={(v) => saveApp({ closeToTray: v })} />
           <div className="setting">
             <span>
               <b>Тема панелей приложения</b>
@@ -125,7 +126,6 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
             </span>
           </div>
           <Toggle label="Компактная боковая панель" checked={app.sidebarCompact} onChange={(v) => saveApp({ sidebarCompact: v })} />
-          <Toggle label="Сворачивать в трей при закрытии" hint="Музыка и загрузки продолжаются в фоне" checked={app.closeToTray} onChange={(v) => saveApp({ closeToTray: v })} />
           <Toggle label="Запускать вместе с Windows" hint="Запуск свёрнутым в трей" checked={app.autostart} onChange={(v) => saveApp({ autostart: v })} />
           <Toggle label="Всегда запускать свёрнутым" checked={app.startMinimized} onChange={(v) => saveApp({ startMinimized: v })} />
           <Toggle label="Открывать magnet-ссылки в VVVion" hint="Регистрирует приложение как обработчик magnet: в Windows" checked={app.magnetHandler} onChange={(v) => saveApp({ magnetHandler: v })} />
@@ -137,51 +137,6 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
           />
           <Toggle label="Уведомлять о скачанных файлах" checked={app.notifyDownloads} onChange={(v) => saveApp({ notifyDownloads: v })} />
           <Folder label="Папка для файлов с сайта" value={app.downloadsDir} onChange={(v) => saveApp({ downloadsDir: v })} />
-        </section>
-      )}
-
-      {tor && (
-        <section>
-          <h2>Торренты</h2>
-          <Folder label="Папка загрузок по умолчанию" value={tor.downloadDir} onChange={(v) => saveTor({ downloadDir: v })} />
-          <Num label="Одновременных загрузок" hint="Остальные ждут в очереди. 0 — без ограничений" value={tor.maxActiveDownloads} min={0} max={50} onChange={(v) => saveTor({ maxActiveDownloads: v })} />
-          <Num label="Ограничение загрузки" hint="0 — без ограничений" value={tor.downloadLimitKib} min={0} max={10_000_000} step={128} suffix="КБ/с" onChange={(v) => saveTor({ downloadLimitKib: v })} />
-          <Num label="Ограничение отдачи" hint="0 — без ограничений" value={tor.uploadLimitKib} min={0} max={10_000_000} step={64} suffix="КБ/с" onChange={(v) => saveTor({ uploadLimitKib: v })} />
-          <Toggle label="Раздавать после завершения" checked={tor.seedAfterComplete} onChange={(v) => saveTor({ seedAfterComplete: v })} />
-          <Num label="Остановить раздачу при рейтинге" hint="0 — раздавать без ограничения" value={tor.seedRatioLimit} min={0} max={100} step={0.1} onChange={(v) => saveTor({ seedRatioLimit: v })} />
-          <Toggle label="Уведомление о завершении загрузки" checked={tor.notifyOnComplete} onChange={(v) => saveTor({ notifyOnComplete: v })} />
-          <p className="muted small">
-            <Icon name="shield" size={14} /> BitTorrent показывает ваш IP-адрес участникам раздачи. VVVion Torrents не обеспечивает анонимность. Скачанные файлы
-            остаются только на этом компьютере и не отправляются на сервер VVVion.
-          </p>
-
-          <button className="btn ghost" onClick={() => setAdvanced(!advanced)}>
-            {advanced ? "Скрыть расширенные параметры" : "Расширенные параметры…"}
-          </button>
-          {advanced && (
-            <div className="advanced">
-              <Toggle
-                label="Расписание скорости"
-                hint="В заданные часы действуют отдельные ограничения"
-                checked={tor.schedule.enabled}
-                onChange={(v) => saveTor({ schedule: { ...tor.schedule, enabled: v } })}
-              />
-              {tor.schedule.enabled && (
-                <>
-                  <Num label="С (час)" value={tor.schedule.startHour} min={0} max={23} onChange={(v) => saveTor({ schedule: { ...tor.schedule, startHour: v } })} />
-                  <Num label="До (час)" value={tor.schedule.endHour} min={0} max={23} onChange={(v) => saveTor({ schedule: { ...tor.schedule, endHour: v } })} />
-                  <Num label="Загрузка в это время" value={tor.schedule.downloadLimitKib} min={0} max={10_000_000} step={128} suffix="КБ/с" onChange={(v) => saveTor({ schedule: { ...tor.schedule, downloadLimitKib: v } })} />
-                  <Num label="Отдача в это время" value={tor.schedule.uploadLimitKib} min={0} max={10_000_000} step={64} suffix="КБ/с" onChange={(v) => saveTor({ schedule: { ...tor.schedule, uploadLimitKib: v } })} />
-                </>
-              )}
-              <Toggle label="Приватный режим" hint="Отключает DHT, локальный поиск пиров (LSD) и UPnP для всех торрентов. IP-адрес всё равно виден участникам раздачи. Приватные торренты их не используют всегда" checked={tor.privacyMode} onChange={(v) => saveTor({ privacyMode: v })} />
-              <Toggle label="uTP" hint="Протокол поверх UDP в дополнение к TCP" checked={tor.enableUtp} onChange={(v) => saveTor({ enableUtp: v })} />
-              <Toggle label="UPnP" hint="Попросить роутер открыть порт" checked={tor.enableUpnp} onChange={(v) => saveTor({ enableUpnp: v })} />
-              <Num label="Входящий порт" hint="0 — случайный" value={tor.listenPort} min={0} max={65535} onChange={(v) => saveTor({ listenPort: v })} />
-              <Num label="Соединений на торрент" value={tor.peerLimit} min={5} max={500} onChange={(v) => saveTor({ peerLimit: v })} />
-            </div>
-          )}
-          {restart && <div className="banner warn">Часть сетевых параметров применится после перезапуска приложения (Выход в трее → запуск).</div>}
         </section>
       )}
 
@@ -221,6 +176,51 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
           )}
         </div>
       </section>
+
+      {tor && (
+        <section>
+          <h2>Торренты</h2>
+          <Folder label="Папка загрузок по умолчанию" value={tor.downloadDir} onChange={(v) => saveTor({ downloadDir: v })} />
+          <Num label="Одновременных загрузок" hint="Остальные ждут в очереди. 0 — без ограничений" value={tor.maxActiveDownloads} min={0} max={50} onChange={(v) => saveTor({ maxActiveDownloads: v })} />
+          <Num label="Ограничение загрузки" hint="0 — без ограничений" value={tor.downloadLimitKib} min={0} max={10_000_000} step={128} suffix="КБ/с" onChange={(v) => saveTor({ downloadLimitKib: v })} />
+          <Num label="Ограничение отдачи" hint="0 — без ограничений" value={tor.uploadLimitKib} min={0} max={10_000_000} step={64} suffix="КБ/с" onChange={(v) => saveTor({ uploadLimitKib: v })} />
+          <Toggle label="Раздавать после завершения" checked={tor.seedAfterComplete} onChange={(v) => saveTor({ seedAfterComplete: v })} />
+          <Num label="Остановить раздачу при рейтинге" hint="0 — раздавать без ограничения" value={tor.seedRatioLimit} min={0} max={100} step={0.1} onChange={(v) => saveTor({ seedRatioLimit: v })} />
+          <Toggle label="Уведомление о завершении загрузки" checked={tor.notifyOnComplete} onChange={(v) => saveTor({ notifyOnComplete: v })} />
+          <p className="muted small">
+            <Icon name="shield" size={14} /> BitTorrent показывает ваш IP-адрес участникам раздачи. VVVion Torrents не обеспечивает анонимность. Скачанные файлы
+            остаются только на этом компьютере и не отправляются на сервер VVVion.
+          </p>
+
+          <button className="btn ghost" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+            {advanced ? "Скрыть расширенные параметры" : "Расширенные параметры…"}
+          </button>
+          {advanced && (
+            <div className="advanced">
+              <Toggle
+                label="Расписание скорости"
+                hint="В заданные часы действуют отдельные ограничения"
+                checked={tor.schedule.enabled}
+                onChange={(v) => saveTor({ schedule: { ...tor.schedule, enabled: v } })}
+              />
+              {tor.schedule.enabled && (
+                <>
+                  <Num label="С (час)" value={tor.schedule.startHour} min={0} max={23} onChange={(v) => saveTor({ schedule: { ...tor.schedule, startHour: v } })} />
+                  <Num label="До (час)" value={tor.schedule.endHour} min={0} max={23} onChange={(v) => saveTor({ schedule: { ...tor.schedule, endHour: v } })} />
+                  <Num label="Загрузка в это время" value={tor.schedule.downloadLimitKib} min={0} max={10_000_000} step={128} suffix="КБ/с" onChange={(v) => saveTor({ schedule: { ...tor.schedule, downloadLimitKib: v } })} />
+                  <Num label="Отдача в это время" value={tor.schedule.uploadLimitKib} min={0} max={10_000_000} step={64} suffix="КБ/с" onChange={(v) => saveTor({ schedule: { ...tor.schedule, uploadLimitKib: v } })} />
+                </>
+              )}
+              <Toggle label="Приватный режим" hint="Отключает DHT, локальный поиск пиров (LSD) и UPnP для всех торрентов. IP-адрес всё равно виден участникам раздачи. Приватные торренты их не используют всегда" checked={tor.privacyMode} onChange={(v) => saveTor({ privacyMode: v })} />
+              <Toggle label="uTP" hint="Протокол поверх UDP в дополнение к TCP" checked={tor.enableUtp} onChange={(v) => saveTor({ enableUtp: v })} />
+              <Toggle label="UPnP" hint="Попросить роутер открыть порт" checked={tor.enableUpnp} onChange={(v) => saveTor({ enableUpnp: v })} />
+              <Num label="Входящий порт" hint="0 — случайный" value={tor.listenPort} min={0} max={65535} onChange={(v) => saveTor({ listenPort: v })} />
+              <Num label="Соединений на торрент" value={tor.peerLimit} min={5} max={500} onChange={(v) => saveTor({ peerLimit: v })} />
+            </div>
+          )}
+          {restart && <div className="banner warn">Часть сетевых параметров применится после перезапуска приложения (Выход в трее → запуск).</div>}
+        </section>
+      )}
 
       <section>
         <h2>О приложении</h2>

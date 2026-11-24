@@ -38,7 +38,7 @@ export function Sidebar(props: {
   const current = activeSection(sitePath);
   return (
     <nav className="sidebar" aria-label="Навигация">
-      <button className="brand" title="VVVion Space" onClick={() => onSite("/")}>
+      <button className="brand" title="VVVion Space" aria-label="VVVion Space — главная" onClick={() => onSite("/")}>
         <Logo size={compact ? 28 : 32} />
       </button>
       <div className="nav-group">
@@ -47,26 +47,30 @@ export function Sidebar(props: {
             key={s.path}
             className={`nav-item ${panel === "site" && current === s.path ? "active" : ""}`}
             title={`${s.label} (Ctrl+${i + 1})`}
+            aria-label={s.label}
+            aria-current={panel === "site" && current === s.path ? "page" : undefined}
             onClick={() => onSite(s.path)}
           >
-            <Icon name={s.icon} />
+            <span className="nav-indicator"><Icon name={s.icon} /></span>
             {!compact && <span>{s.label}</span>}
           </button>
         ))}
       </div>
-      <div className="nav-sep" />
+      <div className="nav-sep" aria-hidden="true" />
       <div className="nav-group">
-        <button className={`nav-item ${panel === "torrents" ? "active" : ""}`} title="VVVion Torrents (Ctrl+T)" onClick={() => onPanel("torrents")}>
-          <Icon name="torrent" />
+        <button className={`nav-item ${panel === "torrents" ? "active" : ""}`} title="VVVion Torrents (Ctrl+T)" aria-label="Торренты" aria-current={panel === "torrents" ? "page" : undefined} onClick={() => onPanel("torrents")}>
+          <span className="nav-indicator">
+            <Icon name="torrent" />
+            {activeTorrents > 0 && <span className="badge" aria-hidden="true">{activeTorrents > 99 ? "99+" : activeTorrents}</span>}
+          </span>
           {!compact && <span>Торренты</span>}
-          {activeTorrents > 0 && <i className="badge">{activeTorrents}</i>}
         </button>
-        <button className={`nav-item ${panel === "downloads" ? "active" : ""}`} title="Загрузки (Ctrl+J)" onClick={() => onPanel("downloads")}>
-          <Icon name="downloads" />
+        <button className={`nav-item ${panel === "downloads" ? "active" : ""}`} title="Загрузки (Ctrl+J)" aria-label="Загрузки" aria-current={panel === "downloads" ? "page" : undefined} onClick={() => onPanel("downloads")}>
+          <span className="nav-indicator"><Icon name="downloads" /></span>
           {!compact && <span>Загрузки</span>}
         </button>
-        <button className={`nav-item ${panel === "settings" ? "active" : ""}`} title="Настройки (Ctrl+,)" onClick={() => onPanel("settings")}>
-          <Icon name="settings" />
+        <button className={`nav-item ${panel === "settings" ? "active" : ""}`} title="Настройки (Ctrl+,)" aria-label="Настройки" aria-current={panel === "settings" ? "page" : undefined} onClick={() => onPanel("settings")}>
+          <span className="nav-indicator"><Icon name="settings" /></span>
           {!compact && <span>Настройки</span>}
         </button>
       </div>

@@ -6489,7 +6489,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-space-desktop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -6517,7 +6517,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-torrent"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "bytes",

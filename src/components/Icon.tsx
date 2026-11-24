@@ -18,7 +18,7 @@ const PATHS: Record<string, string> = {
   resume: "M7 4.5v15l12-7.5z",
   folder: "M3.5 6.5h6l2 2h9v10h-17z",
   trash: "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
+  more: "M5.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M10.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M15.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0",
   plus: "M12 5v14M5 12h14",
   file: "M6 3.5h8l4 4v13H6zM14 3.5v4h4",
   magnet: "M6 4v7a6 6 0 0 0 12 0V4h-4v7a2 2 0 0 1-4 0V4zM6 8h4M14 8h4",
@@ -39,7 +39,7 @@ const PATHS: Record<string, string> = {
 
 export function Icon({ name, size = 20, className }: { name: keyof typeof PATHS | string; size?: number; className?: string }) {
   const d = PATHS[name] ?? PATHS.more;
-  const filled = name === "play" || name === "resume" || name === "next" || name === "prev";
+  const filled = name === "play" || name === "resume" || name === "next" || name === "prev" || name === "more";
   return (
     <svg
       className={className}
