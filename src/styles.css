@@ -160,11 +160,11 @@ input, textarea, .mono, .path { user-select: text; }
 @media (max-height: 680px) {
   .sidebar { padding-block: 6px; }
   .sidebar .brand { margin-bottom: 4px; }
-  .nav-item { gap: 0; padding-block: 2px; }
-  .nav-indicator { height: 25px; }
+  .nav-item { gap: 0; padding-block: 2px; line-height: 1.25; }
+  .nav-indicator { height: 24px; }
   .nav-sep { margin-block: 4px; }
   .mini-player { flex-direction: row; flex-wrap: wrap; justify-content: center; }
-  .mini-player .icon-btn { width: 20px; height: 26px; }
+  .mini-player .icon-btn { width: 18px; height: 24px; }
 }
 
 /* ---------- logo (same idea as the site mark) ---------- */
