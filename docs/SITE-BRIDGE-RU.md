@@ -25,13 +25,14 @@ window.VvvionDesktop: {
 * Класс `vv-desktop` на `<html>`, событие `vvvion-desktop-ready` на `window`.
 * Перетаскивание `.torrent` на страницу уходит в торрент-клиент, **кроме** элементов внутри
   `[data-vv-upload]` (зоны загрузки сайта).
-* User-Agent не меняется (нет `vvvionApp/`), поэтому Android-ветки сайта (`isApp()`) не
-  включаются.
+* Начиная с 0.2.2 WebView2 добавляет `VVVionDesktop/<версия>` к штатному User-Agent
+  перед первым запросом сайта. Маркер используется для выбора раскладки. Android продолжает
+  использовать отдельный токен `vvvionApp/`. Если WebView2 не примет новый User-Agent,
+  сайт откроется со штатным User-Agent, а мост останется доступен.
 
 В Rust все вызовы идут через единственную команду `site_bridge` (capability `site.json`,
 только для webview `site` и только с origin vvvion.space; команда дополнительно проверяет
 метку webview и URL). Типы действий: `shortcut`, `torrentFile`, `path`, `media`, `notify`,
 `magnet`.
 
-Что нужно поменять на сайте, чтобы он этим пользовался, — в
-`/workspace/vvvion/desktop/GROK-BUILD-WEB-DESKTOP-RU.md`.
+Задача на раскладку сайта описана в [промпте для Grok Build](GROK-BUILD-WEB-DESKTOP-RU.md).

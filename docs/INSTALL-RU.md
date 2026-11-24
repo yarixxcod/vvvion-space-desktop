@@ -6,14 +6,14 @@
 
 | Файл | Когда брать |
 |---|---|
-| `VVVion Space_0.2.1_x64-setup.exe` (NSIS) | **Рекомендуется.** Ставится в профиль пользователя, права администратора не нужны. |
-| `VVVion Space_0.2.1_x64_ru-RU.msi` | Для установки через MSI (групповые политики, Intune). Нужны права администратора. |
+| `VVVion Space_0.2.2_x64-setup.exe` (NSIS) | **Рекомендуется.** Ставится в профиль пользователя, права администратора не нужны. |
+| `VVVion Space_0.2.2_x64_ru-RU.msi` | Для установки через MSI (групповые политики, Intune). Нужны права администратора. |
 | `SHA256SUMS` | Контрольные суммы. |
 
 Проверка целостности в PowerShell:
 
 ```powershell
-Get-FileHash ".\VVVion Space_0.2.1_x64-setup.exe" -Algorithm SHA256
+Get-FileHash ".\VVVion Space_0.2.2_x64-setup.exe" -Algorithm SHA256
 ```
 
 Хеш должен совпасть со строкой из `SHA256SUMS`.

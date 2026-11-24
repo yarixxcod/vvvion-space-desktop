@@ -6489,7 +6489,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-space-desktop"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -6513,11 +6513,13 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "vvvion-torrent",
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]
 name = "vvvion-torrent"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "bytes",

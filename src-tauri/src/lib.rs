@@ -11,6 +11,8 @@ mod autoupdate;
 mod commands;
 mod downloads;
 mod nav;
+#[cfg(windows)]
+mod windows_webview;
 
 use app_settings::AppSettings;
 use downloads::Downloads;
@@ -210,12 +212,10 @@ pub fn quit(app: &AppHandle) {
     });
 }
 
-fn site_webview(app: &AppHandle, start_path: &str, zoom: f64) -> WebviewBuilder<tauri::Wry> {
-    let url: url::Url = format!("{}{}", nav::SITE_ORIGIN, start_path).parse().expect("valid site url");
+fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
     let nav_app = app.clone();
     let win_app = app.clone();
     let dl_app = app.clone();
-    let _ = zoom;
     WebviewBuilder::new("site", WebviewUrl::External(url))
         .initialization_script(SITE_INIT_JS.replace("__VV_DESKTOP_VERSION__", &app.package_info().version.to_string()))
         .zoom_hotkeys_enabled(true)
@@ -462,12 +462,22 @@ pub fn run() {
                 .build()?;
             let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
             let sidebar = if compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDE };
-            // site first, shell second: the shell is drawn on top of the site
+            // The site starts blank on Windows so the UA is set before its first request.
+            let start_url: url::Url = format!("{}{}", nav::SITE_ORIGIN, start_path)
+                .parse()
+                .expect("valid site url");
+            #[cfg(windows)]
+            let initial_url = "about:blank".parse().expect("valid blank url");
+            #[cfg(not(windows))]
+            let initial_url = start_url;
+            // Site first, shell second: the shell is drawn on top of the site.
             let site = window.add_child(
-                site_webview(&handle, &start_path, zoom),
+                site_webview(&handle, initial_url),
                 LogicalPosition::new(sidebar, 0.0),
                 LogicalSize::new(size.width - sidebar, size.height),
             )?;
+            #[cfg(windows)]
+            windows_webview::navigate_site(&site, start_url);
             let _ = site.set_zoom(zoom);
             window.add_child(shell_webview(), LogicalPosition::new(0.0, 0.0), LogicalSize::new(sidebar, size.height))?;
             {
