@@ -2,15 +2,19 @@
 //!
 //! * `shell` — the trusted local UI (sidebar, VVVion Torrents, downloads, settings),
 //!   bundled into the app. Only it can call the privileged commands.
+//! * `titlebar` — the custom window caption (drag, minimize / maximize / close,
+//!   fullscreen), same local bundle, window controls only.
 //! * `site`  — https://vvvion.space itself, with the user's normal cookie session.
 //!   It gets NO privileged commands: only `site_bridge`, a tiny allow-list
 //!   (shortcuts, media state, "open this .torrent in VVVion Torrents").
 
 mod app_settings;
 mod autoupdate;
+mod chrome;
 mod commands;
 mod downloads;
 mod nav;
+mod winstate;
 #[cfg(windows)]
 mod windows_webview;
 
@@ -86,17 +90,31 @@ pub fn layout(app: &AppHandle) {
     let state = app.state::<AppState>();
     let native = state.mode.lock().as_str() == "native";
     let sidebar = if state.settings.lock().sidebar_compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDE };
+    // fullscreen hides the title bar; otherwise everything starts below it
+    let top = if win.is_fullscreen().unwrap_or(false) { 0.0 } else { chrome::TITLEBAR_H };
+    let body = (size.height - top).max(1.0);
+    if let Some(bar) = app.get_webview("titlebar") {
+        if top > 0.0 {
+            let _ = bar.set_bounds(Rect {
+                position: LogicalPosition::new(0.0, 0.0).into(),
+                size: LogicalSize::new(size.width.max(1.0), top).into(),
+            });
+            let _ = bar.show();
+        } else {
+            let _ = bar.hide();
+        }
+    }
     if let Some(site) = app.get_webview("site") {
         let _ = site.set_bounds(Rect {
-            position: LogicalPosition::new(sidebar, 0.0).into(),
-            size: LogicalSize::new((size.width - sidebar).max(1.0), size.height.max(1.0)).into(),
+            position: LogicalPosition::new(sidebar, top).into(),
+            size: LogicalSize::new((size.width - sidebar).max(1.0), body).into(),
         });
     }
     if let Some(shell) = app.get_webview("shell") {
         let w = if native { size.width } else { sidebar };
         let _ = shell.set_bounds(Rect {
-            position: LogicalPosition::new(0.0, 0.0).into(),
-            size: LogicalSize::new(w.max(1.0), size.height.max(1.0)).into(),
+            position: LogicalPosition::new(0.0, top).into(),
+            size: LogicalSize::new(w.max(1.0), body).into(),
         });
         if native {
             let _ = shell.set_focus();
@@ -116,6 +134,7 @@ pub fn show_main(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        chrome::after_show(app);
     }
 }
 
@@ -155,10 +174,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let play = MenuItem::with_id(app, "media-toggle", "Пауза / воспроизведение", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "media-next", "Следующий трек", true, None::<&str>)?;
     let prev = MenuItem::with_id(app, "media-prev", "Предыдущий трек", true, None::<&str>)?;
+    let full = MenuItem::with_id(app, "fullscreen", "Во весь экран (F11)", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &torrents, &sep, &play, &next, &prev, &sep2, &quit_item])?;
+    let menu = Menu::with_items(app, &[&open, &torrents, &full, &sep, &play, &next, &prev, &sep2, &quit_item])?;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("VVVion Space")
         .menu(&menu)
@@ -169,6 +189,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 show_main(app);
                 set_mode(app, "native");
                 let _ = app.emit_to("shell", "show-panel", "torrents");
+            }
+            "fullscreen" => {
+                show_main(app);
+                chrome::toggle_fullscreen(app);
             }
             "media-toggle" => commands::media_action(app, "toggle"),
             "media-next" => commands::media_action(app, "nexttrack"),
@@ -195,6 +219,7 @@ pub fn quit(app: &AppHandle) {
         return;
     }
     state.save_settings();
+    chrome::track(app, true);
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
         if autoupdate::automatic_enabled(&app2) && autoupdate::has_ready(&app2) {
@@ -293,8 +318,8 @@ fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
         })
 }
 
-fn shell_webview() -> WebviewBuilder<tauri::Wry> {
-    WebviewBuilder::new("shell", WebviewUrl::App("index.html".into())).on_navigation(|url| {
+fn local_webview(label: &str, page: &str) -> WebviewBuilder<tauri::Wry> {
+    WebviewBuilder::new(label, WebviewUrl::App(page.into())).on_navigation(|url| {
         // the bundled UI only; dev server only in debug builds
         matches!(url.scheme(), "tauri")
             || url.host_str() == Some("tauri.localhost")
@@ -360,11 +385,6 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
-            tauri_plugin_window_state::Builder::new()
-                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE)
-                .build(),
-        )
-        .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
                     use tauri_plugin_global_shortcut::{Code, ShortcutState};
@@ -395,6 +415,8 @@ pub fn run() {
             commands::site_reload,
             commands::site_history,
             commands::set_view_mode,
+            commands::window_control,
+            commands::window_state,
             commands::media_control,
             commands::media_state,
             commands::downloads_list,
@@ -440,6 +462,7 @@ pub fn run() {
             let magnet_handler = settings.magnet_handler;
             let media_keys = settings.global_media_keys;
             app.manage(autoupdate::Pending::default());
+            app.manage(chrome::Chrome::default());
             app.manage(AppState {
                 data_dir,
                 settings: Mutex::new(settings),
@@ -456,10 +479,15 @@ pub fn run() {
 
             let window = WindowBuilder::new(app, "main")
                 .title("VVVion Space")
-                .inner_size(1280.0, 820.0)
-                .min_inner_size(900.0, 600.0)
+                .inner_size(chrome::DEFAULT_SIZE.0, chrome::DEFAULT_SIZE.1)
+                .min_inner_size(chrome::MIN_SIZE.0, chrome::MIN_SIZE.1)
+                // our own title bar; the shadow keeps Win11 rounded corners and the resize frame
+                .decorations(false)
+                .shadow(true)
                 .visible(false)
                 .build()?;
+            // last size / position clamped to a visible monitor; maximized on the first launch
+            chrome::restore(&handle, &window);
             let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
             let sidebar = if compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDE };
             // The site starts blank on Windows so the UA is set before its first request.
@@ -473,21 +501,27 @@ pub fn run() {
             // Site first, shell second: the shell is drawn on top of the site.
             let site = window.add_child(
                 site_webview(&handle, initial_url),
-                LogicalPosition::new(sidebar, 0.0),
-                LogicalSize::new(size.width - sidebar, size.height),
+                LogicalPosition::new(sidebar, chrome::TITLEBAR_H),
+                LogicalSize::new(size.width - sidebar, size.height - chrome::TITLEBAR_H),
             )?;
             #[cfg(windows)]
             windows_webview::navigate_site(&site, start_url);
             let _ = site.set_zoom(zoom);
-            window.add_child(shell_webview(), LogicalPosition::new(0.0, 0.0), LogicalSize::new(sidebar, size.height))?;
-            {
-                use tauri_plugin_window_state::{StateFlags, WindowExt};
-                let _ = window.restore_state(StateFlags::all() - StateFlags::VISIBLE);
-            }
+            window.add_child(
+                local_webview("shell", "index.html"),
+                LogicalPosition::new(0.0, chrome::TITLEBAR_H),
+                LogicalSize::new(sidebar, size.height - chrome::TITLEBAR_H),
+            )?;
+            window.add_child(
+                local_webview("titlebar", "titlebar.html"),
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(size.width, chrome::TITLEBAR_H),
+            )?;
             layout(&handle);
             if !minimized {
                 window.show()?;
                 let _ = window.set_focus();
+                chrome::after_show(&handle);
             }
 
             build_tray(&handle)?;
@@ -510,9 +544,17 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => layout(window.app_handle()),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                let app = window.app_handle();
+                layout(app);
+                chrome::broadcast(app);
+                chrome::track(app, false);
+            }
+            WindowEvent::Moved(_) => chrome::track(window.app_handle(), false),
+            WindowEvent::Focused(_) => chrome::broadcast(window.app_handle()),
             WindowEvent::CloseRequested { api, .. } => {
                 let app = window.app_handle();
+                chrome::track(app, true);
                 let state = app.state::<AppState>();
                 if state.quitting.load(Ordering::SeqCst) {
                     return;

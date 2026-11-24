@@ -1,0 +1,48 @@
+/* Custom window caption. Colors follow the shell's Material 3 rail; buttons follow Windows 11. */
+:root,
+[data-theme="dark"] {
+  --tb-bg: #191722;
+  --tb-fg: #f0edf7;
+  --tb-muted: #a9a2b8;
+  --tb-hover: #ffffff14;
+  --tb-press: #ffffff0d;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --tb-bg: #f1edf9;
+  --tb-fg: #201a2c;
+  --tb-muted: #665e74;
+  --tb-hover: #0000000f;
+  --tb-press: #00000009;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background: var(--tb-bg);
+  color: var(--tb-fg);
+  font: 12px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+  cursor: default;
+}
+.tb { position: relative; display: flex; height: 100%; align-items: stretch; }
+.tb-drag { flex: 1; display: flex; align-items: center; gap: 10px; padding-left: 14px; min-width: 0; }
+.tb-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.tb.blur .tb-title, .tb.blur .tb-btn { color: var(--tb-muted); }
+.tb-buttons { display: flex; }
+.tb-btn {
+  width: 46px; height: 100%; border: 0; padding: 0; margin: 0;
+  background: transparent; color: var(--tb-fg);
+  display: grid; place-items: center; outline: none;
+  transition: background-color 0.08s linear;
+}
+.tb-btn:hover { background: var(--tb-hover); }
+.tb-btn:active { background: var(--tb-press); }
+.tb-btn:focus-visible { box-shadow: inset 0 0 0 2px var(--tb-fg); }
+.tb-close:hover { background: #c42b1c; color: #fff !important; }
+.tb-close:active { background: #c42b1ce6; color: #ffffffcc !important; }
+/* top resize band (left / right / bottom are handled by Windows outside the client area) */
+.tb-resize { position: absolute; top: 0; z-index: 2; }
+.tb-resize.n { left: 8px; right: 8px; height: 4px; cursor: n-resize; }
+.tb-resize.nw { left: 0; width: 8px; height: 6px; cursor: nw-resize; }
+.tb-resize.ne { right: 0; width: 8px; height: 6px; cursor: ne-resize; }

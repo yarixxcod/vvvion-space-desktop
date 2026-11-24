@@ -169,6 +169,8 @@ export const api = {
   siteReload: () => invoke<void>("site_reload"),
   siteHistory: (back: boolean) => invoke<void>("site_history", { back }),
   setMode: (mode: "site" | "native") => invoke<void>("set_view_mode", { mode }),
+  windowControl: (action: WindowAction) => invoke<void>("window_control", { action }),
+  windowState: () => invoke<WindowInfo>("window_state"),
   media: (action: "toggle" | "nexttrack" | "previoustrack") => invoke<void>("media_control", { action }),
   mediaState: () => invoke<MediaState>("media_state"),
   downloads: () => invoke<SiteDownload[]>("downloads_list"),
@@ -205,3 +207,12 @@ export function on<T>(event: string, cb: (payload: T) => void): Promise<Unlisten
 }
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export interface WindowInfo {
+  maximized: boolean;
+  fullscreen: boolean;
+  focused: boolean;
+  theme: "system" | "light" | "dark" | string;
+}
+
+export type WindowAction = "minimize" | "toggleMaximize" | "toggleFullscreen" | "exitFullscreen" | "close";

@@ -22,6 +22,8 @@
     "allow-site-reload",
     "allow-site-history",
     "allow-set-view-mode",
+    "allow-window-control",
+    "allow-window-state",
     "allow-media-control",
     "allow-media-state",
     "allow-downloads-list",

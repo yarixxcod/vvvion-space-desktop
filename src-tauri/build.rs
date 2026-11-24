@@ -16,6 +16,8 @@ fn main() {
         "site_reload",
         "site_history",
         "set_view_mode",
+        "window_control",
+        "window_state",
         "media_control",
         "media_state",
         "downloads_list",

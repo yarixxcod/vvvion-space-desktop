@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, on, type AppSettings, type EngineSummary, type MediaState, type TorrentPreview } from "./api";
+import { api, on, type AppSettings, type EngineSummary, type MediaState, type WindowInfo, type TorrentPreview } from "./api";
 import { Sidebar, SITE_SECTIONS, type Panel } from "./components/Sidebar";
 import { TorrentsPanel } from "./components/Torrents";
 import { DownloadsPanel } from "./components/Downloads";
@@ -21,6 +21,7 @@ export function App() {
   const [updateReady, setUpdateReady] = useState<{ version: string } | null>(null);
   const [incoming, setIncoming] = useState<{ magnet?: string; file?: string; preview?: TorrentPreview; seq: number } | null>(null);
   const seq = useRef(0);
+  const fullscreen = useRef(false);
 
   const show = useCallback((p: Panel) => {
     setPanel(p);
@@ -68,6 +69,9 @@ export function App() {
       on<string>("toast", (m) => toast(m)),
       on<string>("shortcut", (k) => handleShortcut(k)),
       on<{ version: string }>("update-ready", (u) => setUpdateReady(u)),
+      on<WindowInfo>("window-state", (w) => {
+        fullscreen.current = w.fullscreen;
+      }),
       on<string>("engine-error", (e) => toast(`Торрент-движок не запустился: ${e}`)),
     ];
     let active = true;
@@ -80,6 +84,7 @@ export function App() {
       });
     void api.updateReady().then((u) => u && setUpdateReady(u)).catch(() => {});
     void api.mediaState().then(setMedia).catch(() => {});
+    void api.windowState().then((w) => (fullscreen.current = w.fullscreen)).catch(() => {});
     const goOnline = () => setOnline(true);
     const goOffline = () => setOnline(false);
     window.addEventListener("online", goOnline);
@@ -128,6 +133,16 @@ export function App() {
   // keyboard shortcuts when the shell has focus
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.code === "F11" && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        void api.windowControl("toggleFullscreen").catch(() => {});
+        return;
+      }
+      // Esc leaves fullscreen first, then closes the native panel
+      if (e.key === "Escape" && fullscreen.current && !document.querySelector(".modal")) {
+        void api.windowControl("exitFullscreen").catch(() => {});
+        return;
+      }
       if (e.key === "Escape" && panel !== "site" && !document.querySelector(".modal")) {
         show("site");
         return;

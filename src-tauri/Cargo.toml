@@ -22,7 +22,6 @@ tauri-plugin-autostart = "2.7"
 tauri-plugin-updater = "2.14"
 tauri-plugin-deep-link = "2.6"
 tauri-plugin-single-instance = { version = "2.5", features = ["deep-link"] }
-tauri-plugin-window-state = "2.5"
 tauri-plugin-process = "2.4"
 tauri-plugin-global-shortcut = "2.4"
 vvvion-torrent = { path = "../crates/torrent-engine" }

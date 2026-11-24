@@ -98,6 +98,11 @@ pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -
             const KEYS: &[&str] = &["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9", "Ctrl+Shift+T", "Ctrl+Shift+D", "Ctrl+,"];
             if KEYS.contains(&key.as_str()) {
                 let _ = app.emit_to("shell", "shortcut", key);
+            } else if key == "F11" {
+                crate::chrome::toggle_fullscreen(&app);
+            } else if key == "Escape" {
+                // only ever leaves fullscreen; sent when the page did not handle Esc itself
+                crate::chrome::set_fullscreen(&app, false);
             }
         }
         SiteAction::TorrentFile { name, data } => {
@@ -286,6 +291,9 @@ pub fn app_settings_set(app: AppHandle, webview: Webview, settings: AppSettings)
             let _ = site.set_zoom(new.zoom);
         }
     }
+    if old.theme != new.theme {
+        crate::chrome::broadcast(&app);
+    }
     if old.global_media_keys != new.global_media_keys {
         set_global_media_keys(&app, new.global_media_keys);
     }
@@ -436,6 +444,23 @@ pub fn set_view_mode(app: AppHandle, webview: Webview, mode: String) -> CmdResul
     shell_only(&webview)?;
     set_mode(&app, &mode);
     Ok(())
+}
+
+/// Window buttons of the custom title bar (and F11 / Esc from the shell).
+#[tauri::command]
+pub fn window_control(app: AppHandle, webview: Webview, action: String) -> CmdResult<()> {
+    if !matches!(webview.label(), "titlebar" | "shell") {
+        return Err("forbidden".into());
+    }
+    crate::chrome::control(&app, &action)
+}
+
+#[tauri::command]
+pub fn window_state(app: AppHandle, webview: Webview) -> CmdResult<crate::chrome::WindowInfo> {
+    if !matches!(webview.label(), "titlebar" | "shell") {
+        return Err("forbidden".into());
+    }
+    Ok(crate::chrome::info(&app))
 }
 
 pub fn media_action(app: &AppHandle, action: &str) {

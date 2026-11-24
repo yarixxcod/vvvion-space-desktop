@@ -70,6 +70,23 @@
     true
   );
 
+  // F11 toggles the app's fullscreen (unless a video is in HTML fullscreen); Esc leaves
+  // it, but only when the page itself did not use Esc (dialogs, players, menus).
+  window.addEventListener(
+    "keydown",
+    function (e) {
+      if (e.code !== "F11" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      if (document.fullscreenElement) return;
+      e.preventDefault();
+      send({ type: "shortcut", key: "F11" });
+    },
+    true
+  );
+  window.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || e.defaultPrevented || document.fullscreenElement) return;
+    send({ type: "shortcut", key: "Escape" });
+  });
+
   // A dropped .torrent goes to VVVion Torrents instead of being uploaded.
   window.addEventListener(
     "drop",
