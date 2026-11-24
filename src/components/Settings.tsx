@@ -187,7 +187,7 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
 
       <section>
         <h2>Обновления</h2>
-        {app && <Toggle label="Проверять обновления при запуске" checked={app.checkUpdates} onChange={(v) => saveApp({ checkUpdates: v })} />}
+        {app && <Toggle label="Автоматические обновления" hint="Проверка при запуске и каждые 4 часа; обновление скачивается, проверяется подписью и ставится само, когда приложение свёрнуто" checked={app.checkUpdates} onChange={(v) => saveApp({ checkUpdates: v })} />}
         <div className="setting">
           <span>
             <b>Версия {info?.version ?? "…"}</b>

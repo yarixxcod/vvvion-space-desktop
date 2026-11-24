@@ -65,7 +65,7 @@
 * В приложении нет серверных секретов и API-ключей. Сессия VVVion хранится в профиле WebView2
   (`%LOCALAPPDATA%\space.vvvion.desktop\EBWebView`), как в браузере.
 * CSP локального UI: `default-src 'self'`, без inline-скриптов, `connect-src ipc:`.
-* Обновления — Tauri Updater с проверкой подписи minisign (публичный ключ в `tauri.conf.json`).
+* Обновления — Tauri Updater с проверкой подписи minisign (публичный ключ в `tauri.conf.json`), полностью автоматические, источник — vvvion.space (`/api/app/desktop/update/{target}/{arch}/{version}`), см. UPDATES-RU.md.
 
 ## Торрент-движок: почему librqbit, а не libtorrent-rasterbar
 

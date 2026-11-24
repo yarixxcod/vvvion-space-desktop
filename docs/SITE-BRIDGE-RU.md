@@ -1,0 +1,37 @@
+# Мост сайт ↔ приложение (`window.VvvionDesktop`, API v1)
+
+Init-скрипт `src-tauri/src/site-init.js` выполняется в WebView2 сайта **до** скриптов
+страницы и только на `https://vvvion.space` / `https://www.vvvion.space` (главный фрейм).
+Он не читает cookie, хранилище и содержимое страницы.
+
+```ts
+window.VvvionDesktop: {
+  isDesktop: true;
+  platform: "windows";
+  version: string;            // версия приложения
+  apiVersion: 1;
+  features: readonly string[]; // ["notify","torrent","media","downloads","shortcuts"]
+  has(feature: string): boolean;
+  notify(p: { id: string; title: string; body?: string; onlyWhenBackground?: boolean }): Promise<boolean>;
+  openTorrent(magnet: string): Promise<boolean>;
+}
+```
+
+* `notify` → уведомление Windows. `onlyWhenBackground` (по умолчанию `true`): не показывать,
+  если окно видно, в фокусе и показан сайт. Не больше 6 уведомлений за 30 с. Заголовок ≤80,
+  текст ≤180 символов, управляющие символы удаляются.
+* `openTorrent` → окно предпросмотра в VVVion Torrents (ничего не скачивается без
+  подтверждения). Только `magnet:?xt=urn:btih:…`, ≤8192 символов.
+* Класс `vv-desktop` на `<html>`, событие `vvvion-desktop-ready` на `window`.
+* Перетаскивание `.torrent` на страницу уходит в торрент-клиент, **кроме** элементов внутри
+  `[data-vv-upload]` (зоны загрузки сайта).
+* User-Agent не меняется (нет `vvvionApp/`), поэтому Android-ветки сайта (`isApp()`) не
+  включаются.
+
+В Rust все вызовы идут через единственную команду `site_bridge` (capability `site.json`,
+только для webview `site` и только с origin vvvion.space; команда дополнительно проверяет
+метку webview и URL). Типы действий: `shortcut`, `torrentFile`, `path`, `media`, `notify`,
+`magnet`.
+
+Что нужно поменять на сайте, чтобы он этим пользовался, — в
+`/workspace/vvvion/desktop/GROK-BUILD-WEB-DESKTOP-RU.md`.

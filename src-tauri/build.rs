@@ -9,6 +9,7 @@ fn main() {
         "app_settings_set",
         "app_check_update",
         "app_install_update",
+        "app_update_ready",
         "app_quit",
         "app_pick_folder",
         "site_go",

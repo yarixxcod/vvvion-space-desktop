@@ -44,6 +44,42 @@ pub enum SiteAction {
     TorrentFile { name: String, data: String },
     Path { path: String },
     Media { playing: bool, title: String, artist: String },
+    /// A site notification (new message, AI answer ready…) shown as a Windows notification.
+    Notify {
+        #[serde(default)]
+        id: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default, rename = "onlyWhenBackground")]
+        only_when_background: bool,
+    },
+    /// The site hands a magnet link to VVVion Torrents (opens the preview dialog only).
+    Magnet { uri: String },
+}
+
+/// At most 6 site notifications per 30 seconds: a page bug cannot spam the desktop.
+fn notify_allowed() -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static TIMES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+    let mut t = TIMES.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    t.retain(|x| now.duration_since(*x) < Duration::from_secs(30));
+    if t.len() >= 6 {
+        return false;
+    }
+    t.push(now);
+    true
+}
+
+fn clip(s: &str, n: usize) -> String {
+    s.chars().filter(|c| !c.is_control() || *c == '\n').take(n).collect()
+}
+
+pub fn valid_magnet(uri: &str) -> bool {
+    let l = uri.trim();
+    l.len() <= 8192 && l.get(..20).is_some_and(|p| p.eq_ignore_ascii_case("magnet:?xt=urn:btih:"))
 }
 
 /// The only command the remote site may call.
@@ -101,6 +137,32 @@ pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -
             }
             let _ = app.emit_to("shell", "media-state", &m);
             *state.media.lock() = m;
+        }
+        SiteAction::Notify { id, title, body, only_when_background } => {
+            let _ = id;
+            let title = clip(title.trim(), 80);
+            if title.is_empty() {
+                return Err("пустой заголовок".into());
+            }
+            if only_when_background {
+                let visible_and_focused = app
+                    .get_window("main")
+                    .map(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+                    .unwrap_or(false);
+                if visible_and_focused && state.mode.lock().as_str() == "site" {
+                    return Ok(());
+                }
+            }
+            if !notify_allowed() {
+                return Err("слишком много уведомлений".into());
+            }
+            crate::notify(&app, &title, &clip(body.trim(), 180));
+        }
+        SiteAction::Magnet { uri } => {
+            if !valid_magnet(&uri) {
+                return Err("это не magnet-ссылка".into());
+            }
+            handle_open(&app, OpenRequest::Magnet(uri.trim().to_string()));
         }
     }
     Ok(())
@@ -277,17 +339,22 @@ pub async fn app_check_update(app: AppHandle, webview: Webview) -> CmdResult<Opt
     check_update_inner(&app).await.map_err(|e| format!("Не удалось проверить обновления: {e:#}"))
 }
 
+/// "Перезапустить и обновить": installs the already downloaded update, or checks,
+/// downloads (signature verified) and installs right away.
 #[tauri::command]
 pub async fn app_install_update(app: AppHandle, webview: Webview) -> CmdResult<()> {
     shell_only(&webview)?;
-    use tauri_plugin_updater::UpdaterExt;
-    let update = app.updater().map_err(err)?.check().await.map_err(err)?.ok_or("обновлений нет")?;
-    // the signature is verified by the updater plugin against the public key in tauri.conf.json
-    if let Some(engine) = app.state::<AppState>().engine.get() {
-        engine.persist();
+    if !crate::autoupdate::check_and_download(&app).await.map_err(err)? {
+        return Err("обновлений нет".into());
     }
-    update.download_and_install(|_, _| {}, || {}).await.map_err(err)?;
-    app.restart();
+    crate::autoupdate::install_now(&app).await.map_err(err)
+}
+
+/// The update that is downloaded and waiting for install, if any.
+#[tauri::command]
+pub fn app_update_ready(app: AppHandle, webview: Webview) -> CmdResult<Option<crate::autoupdate::ReadyInfo>> {
+    shell_only(&webview)?;
+    Ok(crate::autoupdate::ready_info(&app))
 }
 
 #[tauri::command]
@@ -591,4 +658,28 @@ pub fn torrent_clear_history(webview: Webview, state: State<'_, AppState>) -> Cm
 pub fn torrent_free_space(webview: Webview, path: PathBuf) -> CmdResult<Option<u64>> {
     shell_only(&webview)?;
     Ok(vvvion_torrent::free_space(&path))
+}
+
+#[cfg(test)]
+mod site_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn magnet_validation() {
+        assert!(valid_magnet("magnet:?xt=urn:btih:43519d14444904f6015e1a0d92018068fb0a49fa&dn=x"));
+        assert!(valid_magnet("MAGNET:?xt=urn:btih:abc"));
+        assert!(!valid_magnet("https://example.com/a.torrent"));
+        assert!(!valid_magnet("magnet:?dn=x"));
+        assert!(!valid_magnet(&format!("magnet:?xt=urn:btih:{}", "a".repeat(9000))));
+    }
+
+    #[test]
+    fn notify_payload_parses_and_clips() {
+        let a: SiteAction = serde_json::from_str(r#"{"type":"notify","id":"msg:1","title":"Привет","body":"x","onlyWhenBackground":true}"#).unwrap();
+        assert!(matches!(a, SiteAction::Notify { only_when_background: true, .. }));
+        let m: SiteAction = serde_json::from_str(r#"{"type":"magnet","uri":"magnet:?xt=urn:btih:abc"}"#).unwrap();
+        assert!(matches!(m, SiteAction::Magnet { .. }));
+        assert_eq!(clip("a\u{0007}b\nc", 10), "ab\nc");
+        assert_eq!(clip(&"я".repeat(100), 80).chars().count(), 80);
+    }
 }

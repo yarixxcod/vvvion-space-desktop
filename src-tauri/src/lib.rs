@@ -7,6 +7,7 @@
 //!   (shortcuts, media state, "open this .torrent in VVVion Torrents").
 
 mod app_settings;
+mod autoupdate;
 mod commands;
 mod downloads;
 mod nav;
@@ -139,7 +140,7 @@ pub fn handle_open(app: &AppHandle, req: OpenRequest) {
     }
 }
 
-fn notify(app: &AppHandle, title: &str, body: &str) {
+pub(crate) fn notify(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
@@ -191,6 +192,12 @@ pub fn quit(app: &AppHandle) {
     state.save_settings();
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
+        if autoupdate::has_ready(&app2) {
+            // quitting is a good moment to apply a downloaded update (it restarts the app)
+            if let Err(e) = autoupdate::install_now(&app2).await {
+                tracing::warn!("update on quit failed: {e:#}");
+            }
+        }
         let st = app2.state::<AppState>();
         if let Some(engine) = st.engine.get() {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(6), engine.shutdown()).await;
@@ -206,7 +213,7 @@ fn site_webview(app: &AppHandle, start_path: &str, zoom: f64) -> WebviewBuilder<
     let dl_app = app.clone();
     let _ = zoom;
     WebviewBuilder::new("site", WebviewUrl::External(url))
-        .initialization_script(SITE_INIT_JS)
+        .initialization_script(SITE_INIT_JS.replace("__VV_DESKTOP_VERSION__", &app.package_info().version.to_string()))
         .zoom_hotkeys_enabled(true)
         .disable_drag_drop_handler() // the site handles its own drag & drop uploads
         .on_navigation(move |url| match nav::decide(url) {
@@ -260,6 +267,11 @@ fn site_webview(app: &AppHandle, start_path: &str, zoom: f64) -> WebviewBuilder<
                 }
                 DownloadEvent::Finished { url, path, success } => {
                     if let Some(item) = state.downloads.finish(url.as_str(), path, success) {
+                        // A .torrent downloaded from the site opens in VVVion Torrents (preview
+                        // dialog; nothing starts until the user confirms).
+                        if success && item.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("torrent")) {
+                            handle_open(&dl_app, OpenRequest::TorrentFile(item.path.clone()));
+                        }
                         if state.settings.lock().notify_downloads {
                             if success {
                                 notify(&dl_app, "Файл скачан", &item.file_name);
@@ -319,17 +331,6 @@ fn start_engine(app: &AppHandle) {
     });
 }
 
-fn check_updates_later(app: &AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-        if let Ok(Some(info)) = commands::check_update_inner(&app).await {
-            notify(&app, "Доступно обновление VVVion Space", &format!("Версия {}", info.version));
-            let _ = app.emit_to("shell", "update-available", &info);
-        }
-    });
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -382,6 +383,7 @@ pub fn run() {
             commands::app_settings_set,
             commands::app_check_update,
             commands::app_install_update,
+            commands::app_update_ready,
             commands::app_quit,
             commands::app_pick_folder,
             commands::site_go,
@@ -433,6 +435,7 @@ pub fn run() {
             let magnet_handler = settings.magnet_handler;
             let media_keys = settings.global_media_keys;
             let check_updates = settings.check_updates;
+            app.manage(autoupdate::Pending::default());
             app.manage(AppState {
                 data_dir,
                 settings: Mutex::new(settings),
@@ -487,8 +490,9 @@ pub fn run() {
             if media_keys {
                 commands::set_global_media_keys(&handle, true);
             }
-            if check_updates && !cfg!(debug_assertions) {
-                check_updates_later(&handle);
+            let _ = check_updates; // the loop re-reads the setting before every check
+            if !cfg!(debug_assertions) {
+                autoupdate::start(&handle);
             }
             Ok(())
         })

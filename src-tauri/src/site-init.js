@@ -14,12 +14,40 @@
     } catch (e) {}
   }
 
+  // Public, versioned API for the site (see docs/SITE-BRIDGE-RU.md). Every method is
+  // fire-and-forget and returns a Promise<boolean> (true = accepted by the app).
+  var FEATURES = ["notify", "torrent", "media", "downloads", "shortcuts"];
+  function call(action) {
+    try {
+      var ipc = window.__TAURI_INTERNALS__;
+      if (ipc && typeof ipc.invoke === "function")
+        return ipc.invoke("site_bridge", { action: action }).then(function () { return true; }, function () { return false; });
+    } catch (e) {}
+    return Promise.resolve(false);
+  }
+  function str(v, n) { return typeof v === "string" ? v.slice(0, n) : ""; }
   try {
     Object.defineProperty(window, "VvvionDesktop", {
-      value: Object.freeze({ isDesktop: true, platform: "windows" }),
+      value: Object.freeze({
+        isDesktop: true,
+        platform: "windows",
+        version: "__VV_DESKTOP_VERSION__",
+        apiVersion: 1,
+        features: Object.freeze(FEATURES.slice()),
+        has: function (f) { return FEATURES.indexOf(f) !== -1; },
+        notify: function (p) {
+          if (!p || typeof p.title !== "string") return Promise.resolve(false);
+          return call({ type: "notify", id: str(p.id, 80), title: str(p.title, 80), body: str(p.body, 180), onlyWhenBackground: p.onlyWhenBackground !== false });
+        },
+        openTorrent: function (uri) {
+          if (typeof uri !== "string" || !/^magnet:\?xt=urn:btih:/i.test(uri)) return Promise.resolve(false);
+          return call({ type: "magnet", uri: uri.slice(0, 8192) });
+        },
+      }),
       enumerable: false,
     });
   } catch (e) {}
+  try { window.dispatchEvent(new Event("vvvion-desktop-ready")); } catch (e) {}
   document.addEventListener("DOMContentLoaded", function () {
     document.documentElement.classList.add("vv-desktop");
   });
@@ -46,6 +74,9 @@
   window.addEventListener(
     "drop",
     function (e) {
+      // An upload zone of the site (Disk, attachments) can opt out: data-vv-upload.
+      var t = e.target;
+      if (t && t.closest && t.closest("[data-vv-upload]")) return;
       var files = (e.dataTransfer && e.dataTransfer.files) || [];
       var f = null;
       for (var i = 0; i < files.length; i++) if (/\.torrent$/i.test(files[i].name)) f = files[i];

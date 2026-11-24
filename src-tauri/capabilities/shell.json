@@ -15,6 +15,7 @@
     "allow-app-settings-set",
     "allow-app-check-update",
     "allow-app-install-update",
+    "allow-app-update-ready",
     "allow-app-quit",
     "allow-app-pick-folder",
     "allow-site-go",

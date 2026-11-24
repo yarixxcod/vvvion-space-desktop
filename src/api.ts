@@ -162,6 +162,7 @@ export const api = {
   setAppSettings: (settings: AppSettings) => invoke<AppSettings>("app_settings_set", { settings }),
   checkUpdate: () => invoke<UpdateInfo | null>("app_check_update"),
   installUpdate: () => invoke<void>("app_install_update"),
+  updateReady: () => invoke<UpdateInfo | null>("app_update_ready"),
   quit: () => invoke<void>("app_quit"),
   pickFolder: (start?: string) => invoke<string | null>("app_pick_folder", { start: start || null }),
   siteGo: (path: string) => invoke<void>("site_go", { path }),

@@ -18,6 +18,7 @@ export function App() {
   const [summary, setSummary] = useState<EngineSummary | null>(null);
   const [media, setMedia] = useState<MediaState | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
+  const [updateReady, setUpdateReady] = useState<{ version: string } | null>(null);
   const [incoming, setIncoming] = useState<{ magnet?: string; file?: string; preview?: TorrentPreview; seq: number } | null>(null);
   const seq = useRef(0);
 
@@ -66,10 +67,11 @@ export function App() {
       }),
       on<string>("toast", (m) => toast(m)),
       on<string>("shortcut", (k) => handleShortcut(k)),
-      on<{ version: string }>("update-available", (u) => toast(`Доступно обновление ${u.version}. Установить можно в Настройках.`)),
+      on<{ version: string }>("update-ready", (u) => setUpdateReady(u)),
       on<string>("engine-error", (e) => toast(`Торрент-движок не запустился: ${e}`)),
     ];
     void api.shellReady();
+    void api.updateReady().then((u) => u && setUpdateReady(u)).catch(() => {});
     void api.mediaState().then(setMedia).catch(() => {});
     const goOnline = () => setOnline(true);
     const goOffline = () => setOnline(false);
@@ -163,6 +165,14 @@ export function App() {
           {panel === "downloads" && <DownloadsPanel />}
           {panel === "settings" && <SettingsPanel appSettings={settings} onAppSettings={(s) => (setSettings(s), applyTheme(s.theme))} />}
         </main>
+      )}
+      {updateReady && panel !== "site" && (
+        <div className="update-pill" role="status">
+          <span>Обновление {updateReady.version} скачано — установится само, когда приложение будет свёрнуто.</span>
+          <button className="btn primary" onClick={() => void api.installUpdate().catch((e) => toast(String(e)))}>
+            Перезапустить
+          </button>
+        </div>
       )}
       <Toasts />
     </div>
