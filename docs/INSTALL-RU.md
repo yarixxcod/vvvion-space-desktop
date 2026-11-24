@@ -6,14 +6,14 @@
 
 | Файл | Когда брать |
 |---|---|
-| `VVVion Space_0.1.0_x64-setup.exe` (NSIS) | **Рекомендуется.** Ставится в профиль пользователя, права администратора не нужны. |
-| `VVVion Space_0.1.0_x64_ru-RU.msi` | Для установки через MSI (групповые политики, Intune). Нужны права администратора. |
+| `VVVion Space_0.2.0_x64-setup.exe` (NSIS) | **Рекомендуется.** Ставится в профиль пользователя, права администратора не нужны. |
+| `VVVion Space_0.2.0_x64_ru-RU.msi` | Для установки через MSI (групповые политики, Intune). Нужны права администратора. |
 | `SHA256SUMS` | Контрольные суммы. |
 
 Проверка целостности в PowerShell:
 
 ```powershell
-Get-FileHash ".\VVVion Space_0.1.0_x64-setup.exe" -Algorithm SHA256
+Get-FileHash ".\VVVion Space_0.2.0_x64-setup.exe" -Algorithm SHA256
 ```
 
 Хеш должен совпасть со строкой из `SHA256SUMS`.
@@ -55,7 +55,7 @@ Get-FileHash ".\VVVion Space_0.1.0_x64-setup.exe" -Algorithm SHA256
 | Настройки приложения, состояние торрентов | `%APPDATA%\space.vvvion.desktop\` |
 | Профиль WebView2 (cookie сайта, кэш) | `%LOCALAPPDATA%\space.vvvion.desktop\EBWebView` |
 | Торренты по умолчанию | `Загрузки\VVVion Torrents` |
-| Загрузки с сайта по умолчанию | `Загрузки` |
+| Загрузки с сайта по умолчанию | `Загрузки\VVVion` |
 
 ## Удаление
 

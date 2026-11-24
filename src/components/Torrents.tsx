@@ -36,9 +36,11 @@ function Sparkline({ data }: { data: number[] }) {
 
 export function TorrentsPanel({
   incoming,
+  onIncomingHandled,
   summary,
 }: {
   incoming: { magnet?: string; file?: string; preview?: TorrentPreview; seq: number } | null;
+  onIncomingHandled: (id: number) => void;
   summary: EngineSummary | null;
 }) {
   const [list, setList] = useState<TorrentView[]>([]);
@@ -53,6 +55,7 @@ export function TorrentsPanel({
   const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null);
   const [confirm, setConfirm] = useState<{ id: number; name: string; files: boolean } | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [engineReady, setEngineReady] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const speeds = useRef<number[]>(Array(40).fill(0));
   const [, force] = useState(0);
@@ -64,6 +67,7 @@ export function TorrentsPanel({
       .then((l) => {
         setList(l);
         setEngineError(null);
+        setEngineReady(true);
         const total = l.reduce((a, t) => a + t.downloadBps, 0);
         speeds.current = [...speeds.current.slice(1), total];
         force((x) => x + 1);
@@ -118,12 +122,13 @@ export function TorrentsPanel({
 
   // opened from Windows / the site
   useEffect(() => {
-    if (!incoming || incoming.seq === handled.current) return;
+    if (!incoming || incoming.seq === handled.current || (!incoming.preview && !engineReady)) return;
     handled.current = incoming.seq;
+    onIncomingHandled(incoming.seq);
     if (incoming.preview) setPreview(incoming.preview);
     else if (incoming.magnet) void openMagnet(incoming.magnet);
     else if (incoming.file) void openFile(incoming.file);
-  }, [incoming, openMagnet, openFile]);
+  }, [engineReady, incoming, onIncomingHandled, openMagnet, openFile]);
 
   // drag & drop .torrent files onto the panel
   useEffect(() => {

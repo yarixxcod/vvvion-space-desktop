@@ -47,7 +47,7 @@ function Folder({ label, value, onChange }: { label: string; value: string; onCh
         <b>{label}</b>
         <small className="muted mono">{value || "—"}</small>
       </span>
-      <button className="btn" onClick={() => void api.pickFolder(value).then((p) => p && onChange(p))}>
+      <button className="btn" onClick={() => void api.pickFolder(value).then((p) => p && onChange(p)).catch((e) => toast(String(e)))}>
         <Icon name="folder" size={16} /> Изменить
       </button>
     </div>
@@ -187,16 +187,16 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
 
       <section>
         <h2>Обновления</h2>
-        {app && <Toggle label="Автоматические обновления" hint="Проверка при запуске и каждые 4 часа; обновление скачивается, проверяется подписью и ставится само, когда приложение свёрнуто" checked={app.checkUpdates} onChange={(v) => saveApp({ checkUpdates: v })} />}
+        {app && <Toggle label="Автоматические обновления" hint="Проверка при запуске и каждые 4 часа; обновление скачивается, проверяется подписью и ставится само, когда приложение свёрнуто и свободно" checked={app.checkUpdates} onChange={(v) => saveApp({ checkUpdates: v })} />}
         <div className="setting">
           <span>
             <b>Версия {info?.version ?? "…"}</b>
             <small className="muted">
               {update === undefined
-                ? "Обновления проверяются по подписанному манифесту релизов GitHub"
+                ? "Версии публикуются на vvvion.space. Перед установкой проверяется подпись файла."
                 : update
                   ? `Доступна версия ${update.version}`
-                  : "Установлена последняя версия"}
+                  : "Доступных обновлений нет"}
             </small>
           </span>
           {update ? (

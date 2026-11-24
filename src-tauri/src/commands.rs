@@ -473,6 +473,9 @@ pub fn downloads_list(webview: Webview, state: State<'_, AppState>) -> CmdResult
 pub fn downloads_open(app: AppHandle, webview: Webview, id: u64) -> CmdResult<()> {
     shell_only(&webview)?;
     let d = app.state::<AppState>().downloads.get(id).ok_or("не найдено")?;
+    if d.state != "done" {
+        return Err("файл ещё недоступен".into());
+    }
     if d.risky {
         // never launch executables automatically; show them in Explorer instead
         return app.opener().reveal_item_in_dir(&d.path).map_err(err);

@@ -22,7 +22,7 @@ pub struct AppSettings {
     /// the window is not focused. Off by default: WebView2 already reacts to media
     /// keys through the system media overlay, and two handlers would double-toggle.
     pub global_media_keys: bool,
-    /// Check GitHub releases for updates on start.
+    /// Check vvvion.space for updates and install them automatically.
     pub check_updates: bool,
     /// Folder for files downloaded from the site (Диск, attachments, music…).
     pub downloads_dir: PathBuf,

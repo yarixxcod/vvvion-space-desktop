@@ -3,7 +3,7 @@
 // gestures to the desktop shell through the single allowed command `site_bridge`.
 (function () {
   "use strict";
-  if (location.protocol !== "https:" || (location.hostname !== "vvvion.space" && location.hostname !== "www.vvvion.space")) return;
+  if (location.origin !== "https://vvvion.space" && location.origin !== "https://www.vvvion.space") return;
   if (window.__vvDesktopInit) return;
   Object.defineProperty(window, "__vvDesktopInit", { value: true });
 

@@ -61,7 +61,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn save_settings(&self) {
-        let s = self.settings.lock().clone();
+        let s = self.settings.lock();
         if let Err(e) = s.save(&self.data_dir) {
             tracing::warn!("cannot save settings: {e:#}");
         }
@@ -120,9 +120,12 @@ pub fn show_main(app: &AppHandle) {
 /// Routes an "open" request (magnet / .torrent / vvvion:// path) to the shell UI.
 pub fn handle_open(app: &AppHandle, req: OpenRequest) {
     let state = app.state::<AppState>();
-    if !state.shell_ready.load(Ordering::SeqCst) {
-        state.pending.lock().push(req);
-        return;
+    {
+        let mut pending = state.pending.lock();
+        if !state.shell_ready.load(Ordering::SeqCst) {
+            pending.push(req);
+            return;
+        }
     }
     show_main(app);
     match req {
@@ -192,12 +195,13 @@ pub fn quit(app: &AppHandle) {
     state.save_settings();
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
-        if autoupdate::has_ready(&app2) {
+        if autoupdate::automatic_enabled(&app2) && autoupdate::has_ready(&app2) {
             // quitting is a good moment to apply a downloaded update (it restarts the app)
             if let Err(e) = autoupdate::install_now(&app2).await {
                 tracing::warn!("update on quit failed: {e:#}");
             }
         }
+        autoupdate::wait_for_install(&app2).await;
         let st = app2.state::<AppState>();
         if let Some(engine) = st.engine.get() {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(6), engine.shutdown()).await;
@@ -259,9 +263,10 @@ fn site_webview(app: &AppHandle, start_path: &str, zoom: f64) -> WebviewBuilder<
                         .map(|n| n.to_string_lossy().into_owned())
                         .or_else(|| url.path_segments().and_then(|mut s| s.next_back().map(|x| x.to_string())))
                         .unwrap_or_else(|| "download".into());
-                    let target = downloads::safe_destination(&dir, &suggested);
-                    *destination = target.clone();
-                    state.downloads.start(url.as_str(), target);
+                    let Some(target) = state.downloads.start(url.as_str(), &dir, &suggested) else {
+                        return false;
+                    };
+                    *destination = target;
                     let _ = dl_app.emit_to("shell", "downloads-changed", ());
                     true
                 }
@@ -434,7 +439,6 @@ pub fn run() {
             let compact = settings.sidebar_compact;
             let magnet_handler = settings.magnet_handler;
             let media_keys = settings.global_media_keys;
-            let check_updates = settings.check_updates;
             app.manage(autoupdate::Pending::default());
             app.manage(AppState {
                 data_dir,
@@ -490,7 +494,6 @@ pub fn run() {
             if media_keys {
                 commands::set_global_media_keys(&handle, true);
             }
-            let _ = check_updates; // the loop re-reads the setting before every check
             if !cfg!(debug_assertions) {
                 autoupdate::start(&handle);
             }

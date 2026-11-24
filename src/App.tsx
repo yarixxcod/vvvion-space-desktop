@@ -24,7 +24,7 @@ export function App() {
 
   const show = useCallback((p: Panel) => {
     setPanel(p);
-    void api.setMode(p === "site" ? "site" : "native");
+    void api.setMode(p === "site" ? "site" : "native").catch((e) => toast(String(e)));
   }, []);
 
   const goSite = useCallback((path: string) => {
@@ -70,7 +70,14 @@ export function App() {
       on<{ version: string }>("update-ready", (u) => setUpdateReady(u)),
       on<string>("engine-error", (e) => toast(`Торрент-движок не запустился: ${e}`)),
     ];
-    void api.shellReady();
+    let active = true;
+    void Promise.all(unl)
+      .then(async () => {
+        if (active) await api.shellReady();
+      })
+      .catch((e) => {
+        if (active) toast(String(e));
+      });
     void api.updateReady().then((u) => u && setUpdateReady(u)).catch(() => {});
     void api.mediaState().then(setMedia).catch(() => {});
     const goOnline = () => setOnline(true);
@@ -78,10 +85,11 @@ export function App() {
     window.addEventListener("online", goOnline);
     window.addEventListener("offline", goOffline);
     return () => {
+      active = false;
       mq.removeEventListener("change", onScheme);
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);
-      unl.forEach((p) => void p.then((f) => f()));
+      unl.forEach((p) => void p.then((f) => f()).catch(() => {}));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -140,6 +148,11 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [panel, handleShortcut, show]);
 
+  const consumeIncoming = useCallback((id: number) => {
+    setIncoming((request) => (request?.seq === id ? null : request));
+  }, []);
+
+  const autoUpdate = settings?.checkUpdates ?? true;
   const compact = settings?.sidebarCompact ?? false;
 
   return (
@@ -161,14 +174,17 @@ export function App() {
               Нет подключения к интернету. Разделы сайта недоступны, загрузки торрентов возобновятся автоматически.
             </div>
           )}
-          {panel === "torrents" && <TorrentsPanel incoming={incoming} summary={summary} />}
+          {panel === "torrents" && <TorrentsPanel incoming={incoming} onIncomingHandled={consumeIncoming} summary={summary} />}
           {panel === "downloads" && <DownloadsPanel />}
           {panel === "settings" && <SettingsPanel appSettings={settings} onAppSettings={(s) => (setSettings(s), applyTheme(s.theme))} />}
         </main>
       )}
       {updateReady && panel !== "site" && (
         <div className="update-pill" role="status">
-          <span>Обновление {updateReady.version} скачано — установится само, когда приложение будет свёрнуто.</span>
+          <span>
+            Обновление {updateReady.version} скачано.
+            {autoUpdate && " Установится автоматически, когда приложение будет свёрнуто и свободно."}
+          </span>
           <button className="btn primary" onClick={() => void api.installUpdate().catch((e) => toast(String(e)))}>
             Перезапустить
           </button>

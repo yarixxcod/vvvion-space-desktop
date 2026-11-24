@@ -33,7 +33,9 @@ pub enum NavDecision {
 }
 
 pub fn is_site(url: &Url) -> bool {
-    url.scheme() == "https" && matches!(url.host_str(), Some(SITE_HOST) | Some("www.vvvion.space"))
+    url.scheme() == "https"
+        && url.port().is_none()
+        && matches!(url.host_str(), Some(SITE_HOST) | Some("www.vvvion.space"))
 }
 
 fn host_matches(host: &str, allowed: &str) -> bool {
@@ -73,7 +75,11 @@ pub fn safe_site_path(path: &str) -> Option<String> {
     if p.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\' || c == '<' || c == '>' || c == '"' || c == '`') {
         return None;
     }
-    if p.contains("://") || p.starts_with("/api/") {
+    if p.contains("://") {
+        return None;
+    }
+    let url = Url::parse(&format!("{SITE_ORIGIN}{p}")).ok()?;
+    if url.path() == "/api" || url.path().starts_with("/api/") {
         return None;
     }
     Some(p.to_string())
@@ -146,6 +152,7 @@ mod tests {
         assert!(matches!(decide(&u("http://vvvion.space/")), NavDecision::External(_)));
         assert!(matches!(decide(&u("https://vvvion.space.evil.com/")), NavDecision::External(_)));
         assert!(matches!(decide(&u("https://evilvvvion.space/")), NavDecision::External(_)));
+        assert!(matches!(decide(&u("https://vvvion.space:8443/")), NavDecision::External(_)));
     }
 
     #[test]
@@ -164,6 +171,8 @@ mod tests {
         assert_eq!(safe_site_path("https://evil.com"), None);
         assert_eq!(safe_site_path("/a\\b"), None);
         assert_eq!(safe_site_path("/api/auth/sign-out"), None);
+        assert_eq!(safe_site_path("/api?x=1"), None);
+        assert_eq!(safe_site_path("/c/%2e%2e/api/auth/sign-out"), None);
         assert_eq!(safe_site_path("/x\"onload"), None);
     }
 
