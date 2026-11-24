@@ -125,7 +125,7 @@ impl Engine {
             listen: Some(ListenerOptions {
                 mode: if s.enable_utp { ListenerMode::TcpAndUtp } else { ListenerMode::TcpOnly },
                 listen_addr: SocketAddr::from((Ipv6Addr::UNSPECIFIED, s.listen_port)),
-                enable_upnp_port_forwarding: s.enable_upnp,
+                enable_upnp_port_forwarding: s.enable_upnp && !s.privacy_mode,
                 ..Default::default()
             }),
             concurrent_init_limit: Some(2),

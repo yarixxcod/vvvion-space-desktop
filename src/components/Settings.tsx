@@ -174,7 +174,7 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
                   <Num label="Отдача в это время" value={tor.schedule.uploadLimitKib} min={0} max={10_000_000} step={64} suffix="КБ/с" onChange={(v) => saveTor({ schedule: { ...tor.schedule, uploadLimitKib: v } })} />
                 </>
               )}
-              <Toggle label="Приватный режим" hint="Отключает DHT и локальный поиск пиров (LSD) для всех торрентов. Приватные торренты их не используют всегда" checked={tor.privacyMode} onChange={(v) => saveTor({ privacyMode: v })} />
+              <Toggle label="Приватный режим" hint="Отключает DHT, локальный поиск пиров (LSD) и UPnP для всех торрентов. IP-адрес всё равно виден участникам раздачи. Приватные торренты их не используют всегда" checked={tor.privacyMode} onChange={(v) => saveTor({ privacyMode: v })} />
               <Toggle label="uTP" hint="Протокол поверх UDP в дополнение к TCP" checked={tor.enableUtp} onChange={(v) => saveTor({ enableUtp: v })} />
               <Toggle label="UPnP" hint="Попросить роутер открыть порт" checked={tor.enableUpnp} onChange={(v) => saveTor({ enableUpnp: v })} />
               <Num label="Входящий порт" hint="0 — случайный" value={tor.listenPort} min={0} max={65535} onChange={(v) => saveTor({ listenPort: v })} />
