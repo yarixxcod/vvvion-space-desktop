@@ -41,7 +41,7 @@ updater не будет работать).
 2. Закоммитьте и запушьте в `main`, дождитесь зелёной сборки.
 3. Создайте тег: `git tag v0.1.1 && git push origin v0.1.1`.
 4. CI соберёт NSIS + MSI, подпишет артефакты обновления, создаст **pre-release** с файлами,
-   `SHA256SUMS.txt` и `latest.json`.
+   `SHA256SUMS` и `latest.json`.
 5. Проверьте установщик на реальном Windows. Только после проверки снимите отметку
    «pre-release» (сделайте релиз «Latest») — `releases/latest/download/latest.json` указывает
    только на последний **не**-pre-release.
