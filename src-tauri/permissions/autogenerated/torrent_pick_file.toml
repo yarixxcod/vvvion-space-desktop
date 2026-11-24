@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-torrent-pick-file"
+description = "Enables the torrent_pick_file command without any pre-configured scope."
+commands.allow = ["torrent_pick_file"]
+
+[[permission]]
+identifier = "deny-torrent-pick-file"
+description = "Denies the torrent_pick_file command without any pre-configured scope."
+commands.deny = ["torrent_pick_file"]

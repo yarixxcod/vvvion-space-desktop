@@ -1,0 +1,25 @@
+[package]
+name = "vvvion-torrent"
+description = "VVVion Torrents engine: a thin, safe manager around librqbit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
+anyhow = "1"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+fs4 = { version = "1.1", default-features = false, features = ["sync"] }
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
+tracing = "0.1"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

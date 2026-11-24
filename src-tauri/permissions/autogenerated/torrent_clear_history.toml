@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-torrent-clear-history"
+description = "Enables the torrent_clear_history command without any pre-configured scope."
+commands.allow = ["torrent_clear_history"]
+
+[[permission]]
+identifier = "deny-torrent-clear-history"
+description = "Denies the torrent_clear_history command without any pre-configured scope."
+commands.deny = ["torrent_clear_history"]

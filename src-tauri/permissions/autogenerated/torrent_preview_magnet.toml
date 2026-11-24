@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-torrent-preview-magnet"
+description = "Enables the torrent_preview_magnet command without any pre-configured scope."
+commands.allow = ["torrent_preview_magnet"]
+
+[[permission]]
+identifier = "deny-torrent-preview-magnet"
+description = "Denies the torrent_preview_magnet command without any pre-configured scope."
+commands.deny = ["torrent_preview_magnet"]

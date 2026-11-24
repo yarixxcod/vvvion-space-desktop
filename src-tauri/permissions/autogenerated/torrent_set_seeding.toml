@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-torrent-set-seeding"
+description = "Enables the torrent_set_seeding command without any pre-configured scope."
+commands.allow = ["torrent_set_seeding"]
+
+[[permission]]
+identifier = "deny-torrent-set-seeding"
+description = "Denies the torrent_set_seeding command without any pre-configured scope."
+commands.deny = ["torrent_set_seeding"]

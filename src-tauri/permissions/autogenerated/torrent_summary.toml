@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-torrent-summary"
+description = "Enables the torrent_summary command without any pre-configured scope."
+commands.allow = ["torrent_summary"]
+
+[[permission]]
+identifier = "deny-torrent-summary"
+description = "Denies the torrent_summary command without any pre-configured scope."
+commands.deny = ["torrent_summary"]

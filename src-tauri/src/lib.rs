@@ -1,0 +1,527 @@
+//! VVVion Space Desktop: one window, two webviews.
+//!
+//! * `shell` — the trusted local UI (sidebar, VVVion Torrents, downloads, settings),
+//!   bundled into the app. Only it can call the privileged commands.
+//! * `site`  — https://vvvion.space itself, with the user's normal cookie session.
+//!   It gets NO privileged commands: only `site_bridge`, a tiny allow-list
+//!   (shortcuts, media state, "open this .torrent in VVVion Torrents").
+
+mod app_settings;
+mod commands;
+mod downloads;
+mod nav;
+
+use app_settings::AppSettings;
+use downloads::Downloads;
+use nav::{NavDecision, OpenRequest};
+use parking_lot::Mutex;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::{DownloadEvent, NewWindowResponse, WebviewBuilder};
+use tauri::window::WindowBuilder;
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, RunEvent, WebviewUrl, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
+use vvvion_torrent::Engine;
+
+pub const SIDEBAR_WIDE: f64 = 76.0;
+pub const SIDEBAR_COMPACT: f64 = 60.0;
+
+/// Script injected into vvvion.space pages (main frame only). It never reads cookies
+/// or page data; it only forwards a few user gestures to the desktop shell.
+const SITE_INIT_JS: &str = include_str!("site-init.js");
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaState {
+    pub playing: bool,
+    pub title: String,
+    pub artist: String,
+}
+
+pub struct AppState {
+    pub data_dir: PathBuf,
+    pub settings: Mutex<AppSettings>,
+    pub engine: tokio::sync::OnceCell<Arc<Engine>>,
+    pub engine_error: Mutex<Option<String>>,
+    pub downloads: Downloads,
+    pub pending: Mutex<Vec<OpenRequest>>,
+    pub shell_ready: AtomicBool,
+    /// "site" while a site section is shown, "native" for torrents/downloads/settings.
+    pub mode: Mutex<String>,
+    pub media: Mutex<MediaState>,
+    pub quitting: AtomicBool,
+    pub tray_hint_shown: AtomicBool,
+}
+
+impl AppState {
+    pub fn save_settings(&self) {
+        let s = self.settings.lock().clone();
+        if let Err(e) = s.save(&self.data_dir) {
+            tracing::warn!("cannot save settings: {e:#}");
+        }
+    }
+}
+
+pub fn default_downloads_dir() -> PathBuf {
+    dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("VVVion")
+}
+
+/// Positions the two webviews. The site webview is never hidden (so music keeps
+/// playing); native panels are drawn by the shell webview on top of it.
+pub fn layout(app: &AppHandle) {
+    let Some(win) = app.get_window("main") else { return };
+    let (Ok(size), Ok(scale)) = (win.inner_size(), win.scale_factor()) else { return };
+    let size = size.to_logical::<f64>(scale);
+    let state = app.state::<AppState>();
+    let native = state.mode.lock().as_str() == "native";
+    let sidebar = if state.settings.lock().sidebar_compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDE };
+    if let Some(site) = app.get_webview("site") {
+        let _ = site.set_bounds(Rect {
+            position: LogicalPosition::new(sidebar, 0.0).into(),
+            size: LogicalSize::new((size.width - sidebar).max(1.0), size.height.max(1.0)).into(),
+        });
+    }
+    if let Some(shell) = app.get_webview("shell") {
+        let w = if native { size.width } else { sidebar };
+        let _ = shell.set_bounds(Rect {
+            position: LogicalPosition::new(0.0, 0.0).into(),
+            size: LogicalSize::new(w.max(1.0), size.height.max(1.0)).into(),
+        });
+        if native {
+            let _ = shell.set_focus();
+        }
+    }
+}
+
+pub fn set_mode(app: &AppHandle, mode: &str) {
+    let state = app.state::<AppState>();
+    *state.mode.lock() = if mode == "native" { "native".into() } else { "site".into() };
+    layout(app);
+    let _ = app.emit_to("shell", "mode-changed", mode);
+}
+
+pub fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Routes an "open" request (magnet / .torrent / vvvion:// path) to the shell UI.
+pub fn handle_open(app: &AppHandle, req: OpenRequest) {
+    let state = app.state::<AppState>();
+    if !state.shell_ready.load(Ordering::SeqCst) {
+        state.pending.lock().push(req);
+        return;
+    }
+    show_main(app);
+    match req {
+        OpenRequest::Magnet(m) => {
+            set_mode(app, "native");
+            let _ = app.emit_to("shell", "open-magnet", m);
+        }
+        OpenRequest::TorrentFile(p) => {
+            set_mode(app, "native");
+            let _ = app.emit_to("shell", "open-torrent-file", p);
+        }
+        OpenRequest::SitePath(p) => {
+            commands::navigate_site(app, &p);
+        }
+    }
+}
+
+fn notify(app: &AppHandle, title: &str, body: &str) {
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Открыть VVVion Space", true, None::<&str>)?;
+    let torrents = MenuItem::with_id(app, "torrents", "VVVion Torrents", true, None::<&str>)?;
+    let play = MenuItem::with_id(app, "media-toggle", "Пауза / воспроизведение", true, None::<&str>)?;
+    let next = MenuItem::with_id(app, "media-next", "Следующий трек", true, None::<&str>)?;
+    let prev = MenuItem::with_id(app, "media-prev", "Предыдущий трек", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &torrents, &sep, &play, &next, &prev, &sep2, &quit_item])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("VVVion Space")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, ev| match ev.id().as_ref() {
+            "open" => show_main(app),
+            "torrents" => {
+                show_main(app);
+                set_mode(app, "native");
+                let _ = app.emit_to("shell", "show-panel", "torrents");
+            }
+            "media-toggle" => commands::media_action(app, "toggle"),
+            "media-next" => commands::media_action(app, "nexttrack"),
+            "media-prev" => commands::media_action(app, "previoustrack"),
+            "quit" => quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, ev| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+/// Full exit: stop the torrent engine cleanly (saves resume data) and quit.
+pub fn quit(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    state.save_settings();
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let st = app2.state::<AppState>();
+        if let Some(engine) = st.engine.get() {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(6), engine.shutdown()).await;
+        }
+        app2.exit(0);
+    });
+}
+
+fn site_webview(app: &AppHandle, start_path: &str, zoom: f64) -> WebviewBuilder<tauri::Wry> {
+    let url: url::Url = format!("{}{}", nav::SITE_ORIGIN, start_path).parse().expect("valid site url");
+    let nav_app = app.clone();
+    let win_app = app.clone();
+    let dl_app = app.clone();
+    let _ = zoom;
+    WebviewBuilder::new("site", WebviewUrl::External(url))
+        .initialization_script(SITE_INIT_JS)
+        .zoom_hotkeys_enabled(true)
+        .disable_drag_drop_handler() // the site handles its own drag & drop uploads
+        .on_navigation(move |url| match nav::decide(url) {
+            NavDecision::Allow => true,
+            NavDecision::External(u) => {
+                let _ = nav_app.opener().open_url(u.as_str(), None::<&str>);
+                false
+            }
+            NavDecision::Magnet(m) => {
+                handle_open(&nav_app, OpenRequest::Magnet(m));
+                false
+            }
+            NavDecision::Deny => false,
+        })
+        .on_new_window(move |url, _features| {
+            match nav::decide(&url) {
+                NavDecision::Allow if nav::is_site(&url) => {
+                    if let Some(site) = win_app.get_webview("site") {
+                        let _ = site.navigate(url);
+                    }
+                }
+                NavDecision::Allow | NavDecision::External(_) => {
+                    let _ = win_app.opener().open_url(url.as_str(), None::<&str>);
+                }
+                NavDecision::Magnet(m) => handle_open(&win_app, OpenRequest::Magnet(m)),
+                NavDecision::Deny => {}
+            }
+            NewWindowResponse::Deny
+        })
+        .on_download(move |_wv, event| {
+            let state = dl_app.state::<AppState>();
+            match event {
+                DownloadEvent::Requested { url, destination } => {
+                    let dir = {
+                        let s = state.settings.lock();
+                        if s.downloads_dir.as_os_str().is_empty() { default_downloads_dir() } else { s.downloads_dir.clone() }
+                    };
+                    if std::fs::create_dir_all(&dir).is_err() {
+                        return false;
+                    }
+                    let suggested = destination
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .or_else(|| url.path_segments().and_then(|mut s| s.next_back().map(|x| x.to_string())))
+                        .unwrap_or_else(|| "download".into());
+                    let target = downloads::safe_destination(&dir, &suggested);
+                    *destination = target.clone();
+                    state.downloads.start(url.as_str(), target);
+                    let _ = dl_app.emit_to("shell", "downloads-changed", ());
+                    true
+                }
+                DownloadEvent::Finished { url, path, success } => {
+                    if let Some(item) = state.downloads.finish(url.as_str(), path, success) {
+                        if state.settings.lock().notify_downloads {
+                            if success {
+                                notify(&dl_app, "Файл скачан", &item.file_name);
+                            } else {
+                                notify(&dl_app, "Загрузка не удалась", &item.file_name);
+                            }
+                        }
+                    }
+                    let _ = dl_app.emit_to("shell", "downloads-changed", ());
+                    true
+                }
+                _ => true,
+            }
+        })
+}
+
+fn shell_webview() -> WebviewBuilder<tauri::Wry> {
+    WebviewBuilder::new("shell", WebviewUrl::App("index.html".into())).on_navigation(|url| {
+        // the bundled UI only; dev server only in debug builds
+        matches!(url.scheme(), "tauri")
+            || url.host_str() == Some("tauri.localhost")
+            || (cfg!(debug_assertions) && url.host_str() == Some("localhost"))
+    })
+}
+
+fn start_engine(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let data = state.data_dir.join("torrents");
+        let dl = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir).join("VVVion Torrents");
+        match Engine::start(data, dl).await {
+            Ok((engine, mut rx)) => {
+                let _ = state.engine.set(engine.clone());
+                let _ = app.emit_to("shell", "engine-ready", ());
+                while let Some(ev) = rx.recv().await {
+                    let settings = engine.settings();
+                    match &ev {
+                        vvvion_torrent::model::EngineEvent::Completed { name, .. } => {
+                            if settings.notify_on_complete {
+                                notify(&app, "Загрузка завершена", name);
+                            }
+                        }
+                        vvvion_torrent::model::EngineEvent::Error { name, message, .. } => {
+                            notify(&app, "Ошибка торрента", &format!("{name}: {message}"));
+                        }
+                    }
+                    let _ = app.emit_to("shell", "torrent-event", &ev);
+                }
+            }
+            Err(e) => {
+                tracing::error!("torrent engine failed: {e:#}");
+                *state.engine_error.lock() = Some(format!("{e:#}"));
+                let _ = app.emit_to("shell", "engine-error", format!("{e:#}"));
+            }
+        }
+    });
+}
+
+fn check_updates_later(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        if let Ok(Some(info)) = commands::check_update_inner(&app).await {
+            notify(&app, "Доступно обновление VVVion Space", &format!("Версия {}", info.version));
+            let _ = app.emit_to("shell", "update-available", &info);
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "warn,vvvion=info".into()))
+        .init();
+
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let reqs = nav::parse_args(argv);
+            if reqs.is_empty() {
+                show_main(app);
+            }
+            for r in reqs {
+                handle_open(app, r);
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE)
+                .build(),
+        )
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    use tauri_plugin_global_shortcut::{Code, ShortcutState};
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    match shortcut.key {
+                        Code::MediaPlayPause => commands::media_action(app, "toggle"),
+                        Code::MediaTrackNext => commands::media_action(app, "nexttrack"),
+                        Code::MediaTrackPrevious => commands::media_action(app, "previoustrack"),
+                        _ => {}
+                    }
+                })
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            commands::site_bridge,
+            commands::shell_ready,
+            commands::app_info,
+            commands::app_settings_get,
+            commands::app_settings_set,
+            commands::app_check_update,
+            commands::app_install_update,
+            commands::app_quit,
+            commands::app_pick_folder,
+            commands::site_go,
+            commands::site_reload,
+            commands::site_history,
+            commands::set_view_mode,
+            commands::media_control,
+            commands::media_state,
+            commands::downloads_list,
+            commands::downloads_open,
+            commands::downloads_reveal,
+            commands::downloads_clear,
+            commands::torrent_engine_status,
+            commands::torrent_preview_magnet,
+            commands::torrent_preview_file,
+            commands::torrent_pick_file,
+            commands::torrent_add,
+            commands::torrent_list,
+            commands::torrent_summary,
+            commands::torrent_details,
+            commands::torrent_pause,
+            commands::torrent_resume,
+            commands::torrent_remove,
+            commands::torrent_recheck,
+            commands::torrent_set_files,
+            commands::torrent_move,
+            commands::torrent_set_seeding,
+            commands::torrent_open_folder,
+            commands::torrent_settings_get,
+            commands::torrent_settings_set,
+            commands::torrent_history,
+            commands::torrent_clear_history,
+            commands::torrent_free_space,
+        ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("vvvion-space-desktop"));
+            std::fs::create_dir_all(&data_dir).ok();
+            let mut settings = AppSettings::load(&data_dir);
+            if settings.downloads_dir.as_os_str().is_empty() {
+                settings.downloads_dir = default_downloads_dir();
+            }
+            let args: Vec<String> = std::env::args().collect();
+            let minimized = args.iter().any(|a| a == "--minimized") || settings.start_minimized;
+            let opens = nav::parse_args(args);
+            let start_path = settings.last_path.clone();
+            let zoom = settings.zoom;
+            let compact = settings.sidebar_compact;
+            let magnet_handler = settings.magnet_handler;
+            let media_keys = settings.global_media_keys;
+            let check_updates = settings.check_updates;
+            app.manage(AppState {
+                data_dir,
+                settings: Mutex::new(settings),
+                engine: tokio::sync::OnceCell::new(),
+                engine_error: Mutex::new(None),
+                downloads: Downloads::default(),
+                pending: Mutex::new(opens),
+                shell_ready: AtomicBool::new(false),
+                mode: Mutex::new("site".into()),
+                media: Mutex::new(MediaState::default()),
+                quitting: AtomicBool::new(false),
+                tray_hint_shown: AtomicBool::new(false),
+            });
+
+            let window = WindowBuilder::new(app, "main")
+                .title("VVVion Space")
+                .inner_size(1280.0, 820.0)
+                .min_inner_size(900.0, 600.0)
+                .visible(false)
+                .build()?;
+            let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+            let sidebar = if compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDE };
+            // site first, shell second: the shell is drawn on top of the site
+            let site = window.add_child(
+                site_webview(&handle, &start_path, zoom),
+                LogicalPosition::new(sidebar, 0.0),
+                LogicalSize::new(size.width - sidebar, size.height),
+            )?;
+            let _ = site.set_zoom(zoom);
+            window.add_child(shell_webview(), LogicalPosition::new(0.0, 0.0), LogicalSize::new(sidebar, size.height))?;
+            {
+                use tauri_plugin_window_state::{StateFlags, WindowExt};
+                let _ = window.restore_state(StateFlags::all() - StateFlags::VISIBLE);
+            }
+            layout(&handle);
+            if !minimized {
+                window.show()?;
+                let _ = window.set_focus();
+            }
+
+            build_tray(&handle)?;
+            start_engine(&handle);
+
+            #[cfg(windows)]
+            if magnet_handler {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                if let Err(e) = app.deep_link().register_all() {
+                    tracing::warn!("cannot register magnet handler: {e}");
+                }
+            }
+            let _ = magnet_handler;
+            if media_keys {
+                commands::set_global_media_keys(&handle, true);
+            }
+            if check_updates && !cfg!(debug_assertions) {
+                check_updates_later(&handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => layout(window.app_handle()),
+            WindowEvent::CloseRequested { api, .. } => {
+                let app = window.app_handle();
+                let state = app.state::<AppState>();
+                if state.quitting.load(Ordering::SeqCst) {
+                    return;
+                }
+                if state.settings.lock().close_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    if !state.tray_hint_shown.swap(true, Ordering::SeqCst) {
+                        notify(app, "VVVion Space работает в трее", "Загрузки и музыка продолжаются. Выйти можно из меню значка в трее.");
+                    }
+                } else {
+                    api.prevent_close();
+                    quit(app);
+                }
+            }
+            _ => {}
+        });
+
+    let app = builder.build(tauri::generate_context!()).expect("failed to build VVVion Space Desktop");
+    app.run(|app, event| {
+        if let RunEvent::ExitRequested { api, code, .. } = &event {
+            let state = app.state::<AppState>();
+            if code.is_none() && !state.quitting.load(Ordering::SeqCst) {
+                // last window hidden/closed: keep running in the tray
+                api.prevent_exit();
+            }
+        }
+    });
+}

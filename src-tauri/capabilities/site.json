@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "site-bridge",
+  "description": "https://vvvion.space may only call the narrow site_bridge command (shortcuts, media state, path, dropped .torrent). No file system, shell, or torrent control.",
+  "windows": [],
+  "webviews": [
+    "site"
+  ],
+  "local": false,
+  "remote": {
+    "urls": [
+      "https://vvvion.space/*",
+      "https://www.vvvion.space/*"
+    ]
+  },
+  "permissions": [
+    "allow-site-bridge"
+  ]
+}

@@ -1,0 +1,170 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, on, type AppSettings, type EngineSummary, type MediaState, type TorrentPreview } from "./api";
+import { Sidebar, SITE_SECTIONS, type Panel } from "./components/Sidebar";
+import { TorrentsPanel } from "./components/Torrents";
+import { DownloadsPanel } from "./components/Downloads";
+import { SettingsPanel } from "./components/Settings";
+import { Toasts, toast } from "./components/Toasts";
+
+function applyTheme(theme: AppSettings["theme"] | undefined) {
+  const dark = theme === "dark" || (theme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+
+export function App() {
+  const [panel, setPanel] = useState<Panel>("site");
+  const [sitePath, setSitePath] = useState("/");
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [summary, setSummary] = useState<EngineSummary | null>(null);
+  const [media, setMedia] = useState<MediaState | null>(null);
+  const [online, setOnline] = useState(navigator.onLine);
+  const [incoming, setIncoming] = useState<{ magnet?: string; file?: string; preview?: TorrentPreview; seq: number } | null>(null);
+  const seq = useRef(0);
+
+  const show = useCallback((p: Panel) => {
+    setPanel(p);
+    void api.setMode(p === "site" ? "site" : "native");
+  }, []);
+
+  const goSite = useCallback((path: string) => {
+    setPanel("site");
+    setSitePath(path);
+    void api.siteGo(path).catch((e) => toast(String(e)));
+  }, []);
+
+  // boot
+  useEffect(() => {
+    api
+      .appSettings()
+      .then((s) => {
+        setSettings(s);
+        applyTheme(s.theme);
+        setSitePath(s.lastPath || "/");
+      })
+      .catch(() => applyTheme("system"));
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onScheme = () => setSettings((s) => (applyTheme(s?.theme), s));
+    mq.addEventListener("change", onScheme);
+    const unl: Promise<() => void>[] = [
+      on<string>("mode-changed", (m) => {
+        if (m === "site") setPanel("site");
+      }),
+      on<string>("show-panel", (p) => setPanel(p as Panel)),
+      on<string>("site-path", (p) => setSitePath(p)),
+      on<MediaState>("media-state", setMedia),
+      on<string>("open-magnet", (magnet) => {
+        setPanel("torrents");
+        setIncoming({ magnet, seq: ++seq.current });
+      }),
+      on<string>("open-torrent-file", (file) => {
+        setPanel("torrents");
+        setIncoming({ file, seq: ++seq.current });
+      }),
+      on<TorrentPreview>("torrent-preview", (preview) => {
+        setPanel("torrents");
+        setIncoming({ preview, seq: ++seq.current });
+      }),
+      on<string>("toast", (m) => toast(m)),
+      on<string>("shortcut", (k) => handleShortcut(k)),
+      on<{ version: string }>("update-available", (u) => toast(`Доступно обновление ${u.version}. Установить можно в Настройках.`)),
+      on<string>("engine-error", (e) => toast(`Торрент-движок не запустился: ${e}`)),
+    ];
+    void api.shellReady();
+    void api.mediaState().then(setMedia).catch(() => {});
+    const goOnline = () => setOnline(true);
+    const goOffline = () => setOnline(false);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      mq.removeEventListener("change", onScheme);
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+      unl.forEach((p) => void p.then((f) => f()));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // light polling of the aggregated torrent summary for the sidebar badge
+  useEffect(() => {
+    let alive = true;
+    const tick = () =>
+      api
+        .summary()
+        .then((s) => alive && setSummary(s))
+        .catch(() => {});
+    tick();
+    const t = setInterval(tick, 3000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+
+  const handleShortcut = useCallback(
+    (key: string) => {
+      const m = /^Ctrl\+([1-9])$/.exec(key);
+      if (m) {
+        const s = SITE_SECTIONS[Number(m[1]) - 1];
+        if (s) goSite(s.path);
+        return;
+      }
+      if (key === "Ctrl+Shift+T" || key === "Ctrl+T") show("torrents");
+      else if (key === "Ctrl+Shift+D" || key === "Ctrl+J") show("downloads");
+      else if (key === "Ctrl+,") show("settings");
+    },
+    [goSite, show],
+  );
+
+  // keyboard shortcuts when the shell has focus
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && panel !== "site" && !document.querySelector(".modal")) {
+        show("site");
+        return;
+      }
+      if (!e.ctrlKey || e.altKey) return;
+      let key: string | null = null;
+      if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey) key = `Ctrl+${e.code.slice(5)}`;
+      else if (e.code === "KeyT") key = e.shiftKey ? "Ctrl+Shift+T" : "Ctrl+T";
+      else if (e.code === "KeyD" && e.shiftKey) key = "Ctrl+Shift+D";
+      else if (e.code === "KeyJ") key = "Ctrl+J";
+      else if (e.code === "Comma") key = "Ctrl+,";
+      if (key) {
+        e.preventDefault();
+        handleShortcut(key);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [panel, handleShortcut, show]);
+
+  const compact = settings?.sidebarCompact ?? false;
+
+  return (
+    <div className={`app ${panel === "site" ? "mode-site" : "mode-native"} ${compact ? "compact" : ""}`}>
+      <Sidebar
+        panel={panel}
+        sitePath={sitePath}
+        compact={compact}
+        online={online}
+        media={media}
+        activeTorrents={summary ? summary.downloading : 0}
+        onSite={goSite}
+        onPanel={show}
+      />
+      {panel !== "site" && (
+        <main className="panel" key={panel}>
+          {!online && (
+            <div className="banner warn">
+              Нет подключения к интернету. Разделы сайта недоступны, загрузки торрентов возобновятся автоматически.
+            </div>
+          )}
+          {panel === "torrents" && <TorrentsPanel incoming={incoming} summary={summary} />}
+          {panel === "downloads" && <DownloadsPanel />}
+          {panel === "settings" && <SettingsPanel appSettings={settings} onAppSettings={(s) => (setSettings(s), applyTheme(s.theme))} />}
+        </main>
+      )}
+      <Toasts />
+    </div>
+  );
+}

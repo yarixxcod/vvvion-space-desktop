@@ -1,0 +1,116 @@
+// VVVion Space Desktop — injected into https://vvvion.space (main frame only).
+// It does not read cookies, storage or page content. It only forwards a few user
+// gestures to the desktop shell through the single allowed command `site_bridge`.
+(function () {
+  "use strict";
+  if (location.protocol !== "https:" || (location.hostname !== "vvvion.space" && location.hostname !== "www.vvvion.space")) return;
+  if (window.__vvDesktopInit) return;
+  Object.defineProperty(window, "__vvDesktopInit", { value: true });
+
+  function send(action) {
+    try {
+      var ipc = window.__TAURI_INTERNALS__;
+      if (ipc && typeof ipc.invoke === "function") return ipc.invoke("site_bridge", { action: action }).catch(function () {});
+    } catch (e) {}
+  }
+
+  try {
+    Object.defineProperty(window, "VvvionDesktop", {
+      value: Object.freeze({ isDesktop: true, platform: "windows" }),
+      enumerable: false,
+    });
+  } catch (e) {}
+  document.addEventListener("DOMContentLoaded", function () {
+    document.documentElement.classList.add("vv-desktop");
+  });
+
+  // App shortcuts work even when the site has focus.
+  window.addEventListener(
+    "keydown",
+    function (e) {
+      if (!e.ctrlKey || e.altKey || e.metaKey) return;
+      var key = null;
+      if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) key = "Ctrl+" + e.code.slice(5);
+      else if (e.shiftKey && e.code === "KeyT") key = "Ctrl+Shift+T";
+      else if (e.shiftKey && e.code === "KeyD") key = "Ctrl+Shift+D";
+      else if (!e.shiftKey && e.code === "Comma") key = "Ctrl+,";
+      if (!key) return;
+      e.preventDefault();
+      e.stopPropagation();
+      send({ type: "shortcut", key: key });
+    },
+    true
+  );
+
+  // A dropped .torrent goes to VVVion Torrents instead of being uploaded.
+  window.addEventListener(
+    "drop",
+    function (e) {
+      var files = (e.dataTransfer && e.dataTransfer.files) || [];
+      var f = null;
+      for (var i = 0; i < files.length; i++) if (/\.torrent$/i.test(files[i].name)) f = files[i];
+      if (!f || f.size > 16 * 1024 * 1024) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      f.arrayBuffer().then(function (buf) {
+        var bytes = new Uint8Array(buf), bin = "";
+        for (var j = 0; j < bytes.length; j += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(j, j + 0x8000));
+        send({ type: "torrentFile", name: f.name.slice(0, 200), data: btoa(bin) });
+      });
+    },
+    true
+  );
+
+  // Remember the current section so the app reopens where the user left off.
+  var lastPath = "";
+  function reportPath() {
+    var p = location.pathname + location.search;
+    if (p !== lastPath && p.length < 400) {
+      lastPath = p;
+      send({ type: "path", path: p });
+    }
+  }
+  ["pushState", "replaceState"].forEach(function (m) {
+    var orig = history[m];
+    history[m] = function () {
+      var r = orig.apply(this, arguments);
+      setTimeout(reportPath, 0);
+      return r;
+    };
+  });
+  window.addEventListener("popstate", reportPath);
+  setTimeout(reportPath, 1500);
+
+  // Media session: remember the site's handlers so the tray menu / media keys can
+  // drive the player, and report what is playing for the tray tooltip.
+  var ms = navigator.mediaSession;
+  if (ms && typeof ms.setActionHandler === "function") {
+    var handlers = {};
+    var orig = ms.setActionHandler.bind(ms);
+    ms.setActionHandler = function (action, handler) {
+      handlers[action] = handler;
+      return orig(action, handler);
+    };
+    Object.defineProperty(window, "__vvDesktopMedia", {
+      value: function (action) {
+        if (action === "toggle") action = ms.playbackState === "playing" ? "pause" : "play";
+        var h = handlers[action];
+        if (typeof h === "function") {
+          try { h({ action: action }); } catch (e) {}
+        }
+      },
+    });
+    var last = "";
+    setInterval(function () {
+      var m = ms.metadata;
+      var st = { type: "media", playing: ms.playbackState === "playing", title: (m && m.title) || "", artist: (m && m.artist) || "" };
+      st.title = String(st.title).slice(0, 200);
+      st.artist = String(st.artist).slice(0, 200);
+      var key = JSON.stringify(st);
+      if (key !== last) {
+        last = key;
+        send(st);
+      }
+    }, 2000);
+  }
+})();

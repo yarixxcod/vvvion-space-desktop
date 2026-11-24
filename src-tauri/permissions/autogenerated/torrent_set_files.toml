@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-torrent-set-files"
+description = "Enables the torrent_set_files command without any pre-configured scope."
+commands.allow = ["torrent_set_files"]
+
+[[permission]]
+identifier = "deny-torrent-set-files"
+description = "Denies the torrent_set_files command without any pre-configured scope."
+commands.deny = ["torrent_set_files"]

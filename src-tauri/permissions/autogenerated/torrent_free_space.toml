@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-torrent-free-space"
+description = "Enables the torrent_free_space command without any pre-configured scope."
+commands.allow = ["torrent_free_space"]
+
+[[permission]]
+identifier = "deny-torrent-free-space"
+description = "Denies the torrent_free_space command without any pre-configured scope."
+commands.deny = ["torrent_free_space"]

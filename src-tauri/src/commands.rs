@@ -1,0 +1,594 @@
+//! Tauri commands. Everything except `site_bridge` is callable only from the
+//! bundled shell webview (checked here AND by the capability files).
+
+use crate::app_settings::AppSettings;
+use crate::nav::{self, OpenRequest};
+use crate::{handle_open, layout, set_mode, AppState, MediaState};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State, Webview};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use vvvion_torrent::model::*;
+use vvvion_torrent::settings::TorrentSettings;
+use vvvion_torrent::Engine;
+
+type CmdResult<T> = Result<T, String>;
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    format!("{e:#}")
+}
+
+fn shell_only(w: &Webview) -> CmdResult<()> {
+    if w.label() != "shell" {
+        return Err("forbidden".into());
+    }
+    Ok(())
+}
+
+fn engine(state: &AppState) -> CmdResult<Arc<Engine>> {
+    if let Some(e) = state.engine.get() {
+        return Ok(e.clone());
+    }
+    Err(state.engine_error.lock().clone().unwrap_or_else(|| "торрент-движок ещё запускается".into()))
+}
+
+// ------------------------------------------------------------------ site bridge
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SiteAction {
+    Shortcut { key: String },
+    TorrentFile { name: String, data: String },
+    Path { path: String },
+    Media { playing: bool, title: String, artist: String },
+}
+
+/// The only command the remote site may call.
+#[tauri::command]
+pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -> CmdResult<()> {
+    if webview.label() != "site" {
+        return Err("forbidden".into());
+    }
+    match webview.url() {
+        Ok(u) if nav::is_site(&u) => {}
+        _ => return Err("forbidden".into()),
+    }
+    let state = app.state::<AppState>();
+    match action {
+        SiteAction::Shortcut { key } => {
+            const KEYS: &[&str] = &["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9", "Ctrl+Shift+T", "Ctrl+Shift+D", "Ctrl+,"];
+            if KEYS.contains(&key.as_str()) {
+                let _ = app.emit_to("shell", "shortcut", key);
+            }
+        }
+        SiteAction::TorrentFile { name, data } => {
+            use base64_decode::decode;
+            if data.len() > 22 * 1024 * 1024 {
+                return Err("файл слишком большой".into());
+            }
+            let bytes = decode(&data).ok_or("повреждённые данные")?;
+            let engine = engine(&state)?;
+            crate::show_main(&app);
+            set_mode(&app, "native");
+            let _ = name;
+            match engine.preview_bytes(bytes.into()).await {
+                Ok(p) => {
+                    let _ = app.emit_to("shell", "torrent-preview", &p);
+                }
+                Err(e) => {
+                    let _ = app.emit_to("shell", "toast", format!("Не удалось открыть торрент: {e:#}"));
+                }
+            }
+        }
+        SiteAction::Path { path } => {
+            if let Some(p) = nav::safe_site_path(&path) {
+                state.settings.lock().last_path = p.clone();
+                let _ = app.emit_to("shell", "site-path", p);
+            }
+        }
+        SiteAction::Media { playing, title, artist } => {
+            let m = MediaState { playing, title: title.chars().take(200).collect(), artist: artist.chars().take(200).collect() };
+            if let Some(tray) = app.tray_by_id("main") {
+                let tip = if m.title.is_empty() {
+                    "VVVion Space".to_string()
+                } else {
+                    format!("{} {} — {}", if m.playing { "▶" } else { "⏸" }, m.title, m.artist).chars().take(120).collect()
+                };
+                let _ = tray.set_tooltip(Some(tip));
+            }
+            let _ = app.emit_to("shell", "media-state", &m);
+            *state.media.lock() = m;
+        }
+    }
+    Ok(())
+}
+
+mod base64_decode {
+    pub fn decode(s: &str) -> Option<Vec<u8>> {
+        fn val(c: u8) -> Option<u8> {
+            match c {
+                b'A'..=b'Z' => Some(c - b'A'),
+                b'a'..=b'z' => Some(c - b'a' + 26),
+                b'0'..=b'9' => Some(c - b'0' + 52),
+                b'+' => Some(62),
+                b'/' => Some(63),
+                _ => None,
+            }
+        }
+        let bytes: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
+        let trimmed: &[u8] = {
+            let mut end = bytes.len();
+            while end > 0 && bytes[end - 1] == b'=' {
+                end -= 1;
+            }
+            &bytes[..end]
+        };
+        let mut out = Vec::with_capacity(trimmed.len() * 3 / 4);
+        for chunk in trimmed.chunks(4) {
+            let mut buf = [0u8; 4];
+            for (i, c) in chunk.iter().enumerate() {
+                buf[i] = val(*c)?;
+            }
+            let n = chunk.len();
+            if n < 2 {
+                return None;
+            }
+            out.push((buf[0] << 2) | (buf[1] >> 4));
+            if n > 2 {
+                out.push((buf[1] << 4) | (buf[2] >> 2));
+            }
+            if n > 3 {
+                out.push((buf[2] << 6) | buf[3]);
+            }
+        }
+        Some(out)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn roundtrip() {
+            assert_eq!(super::decode("aGVsbG8=").unwrap(), b"hello");
+            assert_eq!(super::decode("aGVsbG8hIQ==").unwrap(), b"hello!!");
+            assert_eq!(super::decode("YWJj").unwrap(), b"abc");
+            assert!(super::decode("@@@@").is_none());
+        }
+    }
+}
+
+// ------------------------------------------------------------------ app
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub version: String,
+    pub site: String,
+    pub data_dir: PathBuf,
+    pub platform: String,
+}
+
+#[tauri::command]
+pub fn shell_ready(app: AppHandle, webview: Webview) -> CmdResult<()> {
+    shell_only(&webview)?;
+    let state = app.state::<AppState>();
+    state.shell_ready.store(true, Ordering::SeqCst);
+    let pending: Vec<OpenRequest> = std::mem::take(&mut *state.pending.lock());
+    for r in pending {
+        handle_open(&app, r);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn app_info(app: AppHandle, webview: Webview) -> CmdResult<AppInfo> {
+    shell_only(&webview)?;
+    Ok(AppInfo {
+        version: app.package_info().version.to_string(),
+        site: nav::SITE_ORIGIN.into(),
+        data_dir: app.state::<AppState>().data_dir.clone(),
+        platform: std::env::consts::OS.into(),
+    })
+}
+
+#[tauri::command]
+pub fn app_settings_get(webview: Webview, state: State<'_, AppState>) -> CmdResult<AppSettings> {
+    shell_only(&webview)?;
+    Ok(state.settings.lock().clone())
+}
+
+#[tauri::command]
+pub fn app_settings_set(app: AppHandle, webview: Webview, settings: AppSettings) -> CmdResult<AppSettings> {
+    shell_only(&webview)?;
+    let state = app.state::<AppState>();
+    let new = settings.normalized();
+    if !new.downloads_dir.as_os_str().is_empty() && !new.downloads_dir.is_absolute() {
+        return Err("папка загрузок должна быть абсолютным путём".into());
+    }
+    let old = state.settings.lock().clone();
+    {
+        let mut s = state.settings.lock();
+        let last = s.last_path.clone();
+        *s = new.clone();
+        s.last_path = last;
+    }
+    if old.autostart != new.autostart {
+        use tauri_plugin_autostart::ManagerExt;
+        let r = if new.autostart { app.autolaunch().enable() } else { app.autolaunch().disable() };
+        r.map_err(err)?;
+    }
+    if (old.zoom - new.zoom).abs() > f64::EPSILON {
+        if let Some(site) = app.get_webview("site") {
+            let _ = site.set_zoom(new.zoom);
+        }
+    }
+    if old.global_media_keys != new.global_media_keys {
+        set_global_media_keys(&app, new.global_media_keys);
+    }
+    #[cfg(windows)]
+    if !old.magnet_handler && new.magnet_handler {
+        use tauri_plugin_deep_link::DeepLinkExt;
+        let _ = app.deep_link().register("magnet");
+    }
+    #[cfg(windows)]
+    if old.magnet_handler && !new.magnet_handler {
+        use tauri_plugin_deep_link::DeepLinkExt;
+        let _ = app.deep_link().unregister("magnet");
+    }
+    if old.sidebar_compact != new.sidebar_compact {
+        layout(&app);
+    }
+    state.save_settings();
+    let out = state.settings.lock().clone();
+    Ok(out)
+}
+
+pub fn set_global_media_keys(app: &AppHandle, on: bool) {
+    use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
+    let keys = [Code::MediaPlayPause, Code::MediaTrackNext, Code::MediaTrackPrevious];
+    for k in keys {
+        let sc = Shortcut::new(None, k);
+        let r = if on { app.global_shortcut().register(sc) } else { app.global_shortcut().unregister(sc) };
+        if let Err(e) = r {
+            tracing::warn!("media key {k:?}: {e}");
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub version: String,
+    pub notes: Option<String>,
+    pub date: Option<String>,
+}
+
+pub async fn check_update_inner(app: &AppHandle) -> anyhow::Result<Option<UpdateInfo>> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater()?.check().await?;
+    Ok(update.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) }))
+}
+
+#[tauri::command]
+pub async fn app_check_update(app: AppHandle, webview: Webview) -> CmdResult<Option<UpdateInfo>> {
+    shell_only(&webview)?;
+    check_update_inner(&app).await.map_err(|e| format!("Не удалось проверить обновления: {e:#}"))
+}
+
+#[tauri::command]
+pub async fn app_install_update(app: AppHandle, webview: Webview) -> CmdResult<()> {
+    shell_only(&webview)?;
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(err)?.check().await.map_err(err)?.ok_or("обновлений нет")?;
+    // the signature is verified by the updater plugin against the public key in tauri.conf.json
+    if let Some(engine) = app.state::<AppState>().engine.get() {
+        engine.persist();
+    }
+    update.download_and_install(|_, _| {}, || {}).await.map_err(err)?;
+    app.restart();
+}
+
+#[tauri::command]
+pub fn app_quit(app: AppHandle, webview: Webview) -> CmdResult<()> {
+    shell_only(&webview)?;
+    crate::quit(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn app_pick_folder(app: AppHandle, webview: Webview, start: Option<PathBuf>) -> CmdResult<Option<PathBuf>> {
+    shell_only(&webview)?;
+    let mut d = app.dialog().file().set_title("Выберите папку");
+    if let Some(s) = start.filter(|s| s.is_dir()) {
+        d = d.set_directory(s);
+    }
+    Ok(d.blocking_pick_folder().and_then(|p| p.into_path().ok()))
+}
+
+// ------------------------------------------------------------------ site navigation
+
+pub fn navigate_site(app: &AppHandle, path: &str) {
+    let Some(p) = nav::safe_site_path(path) else { return };
+    set_mode(app, "site");
+    if let Some(site) = app.get_webview("site") {
+        let on_site = site.url().map(|u| nav::is_site(&u)).unwrap_or(false);
+        if on_site {
+            let js = serde_json::to_string(&p).unwrap_or_else(|_| "\"/\"".into());
+            let _ = site.eval(format!(
+                "(function(p){{try{{if(typeof window.__vvvionNavigate==='function'){{window.__vvvionNavigate(p);}}else{{location.assign(p);}}}}catch(e){{location.assign(p);}}}})({js})"
+            ));
+        } else if let Ok(u) = format!("{}{}", nav::SITE_ORIGIN, p).parse() {
+            let _ = site.navigate(u);
+        }
+        let _ = site.set_focus();
+    }
+}
+
+#[tauri::command]
+pub fn site_go(app: AppHandle, webview: Webview, path: String) -> CmdResult<()> {
+    shell_only(&webview)?;
+    if nav::safe_site_path(&path).is_none() {
+        return Err("недопустимый путь".into());
+    }
+    navigate_site(&app, &path);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn site_reload(app: AppHandle, webview: Webview) -> CmdResult<()> {
+    shell_only(&webview)?;
+    if let Some(site) = app.get_webview("site") {
+        let on_site = site.url().map(|u| nav::is_site(&u)).unwrap_or(false);
+        if on_site {
+            let _ = site.eval("location.reload()");
+        } else {
+            let last = app.state::<AppState>().settings.lock().last_path.clone();
+            if let Ok(u) = format!("{}{}", nav::SITE_ORIGIN, last).parse() {
+                let _ = site.navigate(u);
+            }
+        }
+    }
+    set_mode(&app, "site");
+    Ok(())
+}
+
+#[tauri::command]
+pub fn site_history(app: AppHandle, webview: Webview, back: bool) -> CmdResult<()> {
+    shell_only(&webview)?;
+    if let Some(site) = app.get_webview("site") {
+        let _ = site.eval(if back { "history.back()" } else { "history.forward()" });
+    }
+    set_mode(&app, "site");
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_view_mode(app: AppHandle, webview: Webview, mode: String) -> CmdResult<()> {
+    shell_only(&webview)?;
+    set_mode(&app, &mode);
+    Ok(())
+}
+
+pub fn media_action(app: &AppHandle, action: &str) {
+    let action = match action {
+        "toggle" | "play" | "pause" | "nexttrack" | "previoustrack" => action,
+        _ => return,
+    };
+    if let Some(site) = app.get_webview("site") {
+        let _ = site.eval(format!("window.__vvDesktopMedia && window.__vvDesktopMedia('{action}')"));
+    }
+}
+
+#[tauri::command]
+pub fn media_control(app: AppHandle, webview: Webview, action: String) -> CmdResult<()> {
+    shell_only(&webview)?;
+    media_action(&app, &action);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn media_state(webview: Webview, state: State<'_, AppState>) -> CmdResult<MediaState> {
+    shell_only(&webview)?;
+    Ok(state.media.lock().clone())
+}
+
+// ------------------------------------------------------------------ site downloads
+
+#[tauri::command]
+pub fn downloads_list(webview: Webview, state: State<'_, AppState>) -> CmdResult<Vec<crate::downloads::SiteDownload>> {
+    shell_only(&webview)?;
+    Ok(state.downloads.list())
+}
+
+#[tauri::command]
+pub fn downloads_open(app: AppHandle, webview: Webview, id: u64) -> CmdResult<()> {
+    shell_only(&webview)?;
+    let d = app.state::<AppState>().downloads.get(id).ok_or("не найдено")?;
+    if d.risky {
+        // never launch executables automatically; show them in Explorer instead
+        return app.opener().reveal_item_in_dir(&d.path).map_err(err);
+    }
+    app.opener().open_path(d.path.to_string_lossy(), None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+pub fn downloads_reveal(app: AppHandle, webview: Webview, id: u64) -> CmdResult<()> {
+    shell_only(&webview)?;
+    let d = app.state::<AppState>().downloads.get(id).ok_or("не найдено")?;
+    app.opener().reveal_item_in_dir(&d.path).map_err(err)
+}
+
+#[tauri::command]
+pub fn downloads_clear(webview: Webview, state: State<'_, AppState>) -> CmdResult<()> {
+    shell_only(&webview)?;
+    state.downloads.clear_finished();
+    Ok(())
+}
+
+// ------------------------------------------------------------------ torrents
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub ready: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub fn torrent_engine_status(webview: Webview, state: State<'_, AppState>) -> CmdResult<EngineStatus> {
+    shell_only(&webview)?;
+    Ok(EngineStatus { ready: state.engine.get().is_some(), error: state.engine_error.lock().clone() })
+}
+
+#[tauri::command]
+pub async fn torrent_preview_magnet(webview: Webview, state: State<'_, AppState>, magnet: String) -> CmdResult<TorrentPreview> {
+    shell_only(&webview)?;
+    engine(&state)?.preview_magnet(&magnet).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_preview_file(webview: Webview, state: State<'_, AppState>, path: PathBuf) -> CmdResult<TorrentPreview> {
+    shell_only(&webview)?;
+    let is_torrent = path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("torrent")).unwrap_or(false);
+    if !is_torrent || !path.is_absolute() {
+        return Err("нужен файл .torrent".into());
+    }
+    engine(&state)?.preview_file(&path).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_pick_file(app: AppHandle, webview: Webview) -> CmdResult<Option<TorrentPreview>> {
+    shell_only(&webview)?;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Открыть .torrent")
+        .add_filter("Торрент-файлы", &["torrent"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok());
+    let Some(path) = picked else { return Ok(None) };
+    let state = app.state::<AppState>();
+    engine(&state)?.preview_file(&path).await.map(Some).map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_add(webview: Webview, state: State<'_, AppState>, request: AddRequest) -> CmdResult<TorrentView> {
+    shell_only(&webview)?;
+    engine(&state)?.add(request).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_list(webview: Webview, state: State<'_, AppState>) -> CmdResult<Vec<TorrentView>> {
+    shell_only(&webview)?;
+    Ok(engine(&state)?.list())
+}
+
+#[tauri::command]
+pub fn torrent_summary(webview: Webview, state: State<'_, AppState>) -> CmdResult<EngineSummary> {
+    shell_only(&webview)?;
+    Ok(engine(&state)?.summary())
+}
+
+#[tauri::command]
+pub fn torrent_details(webview: Webview, state: State<'_, AppState>, id: usize) -> CmdResult<TorrentDetails> {
+    shell_only(&webview)?;
+    engine(&state)?.details(id).map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_pause(webview: Webview, state: State<'_, AppState>, id: usize) -> CmdResult<()> {
+    shell_only(&webview)?;
+    engine(&state)?.pause(id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_resume(webview: Webview, state: State<'_, AppState>, id: usize) -> CmdResult<()> {
+    shell_only(&webview)?;
+    engine(&state)?.resume(id).await.map_err(err)
+}
+
+/// `delete_files` must be confirmed by the user in a separate dialog (UI side).
+#[tauri::command]
+pub async fn torrent_remove(webview: Webview, state: State<'_, AppState>, id: usize, delete_files: bool, confirmed: bool) -> CmdResult<()> {
+    shell_only(&webview)?;
+    if delete_files && !confirmed {
+        return Err("удаление файлов требует подтверждения".into());
+    }
+    engine(&state)?.remove(id, delete_files).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_recheck(webview: Webview, state: State<'_, AppState>, id: usize) -> CmdResult<()> {
+    shell_only(&webview)?;
+    engine(&state)?.recheck(id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_set_files(webview: Webview, state: State<'_, AppState>, id: usize, selected: Vec<usize>, high_priority: Vec<usize>) -> CmdResult<()> {
+    shell_only(&webview)?;
+    engine(&state)?.set_files(id, selected, high_priority).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_move(webview: Webview, state: State<'_, AppState>, id: usize, direction: String) -> CmdResult<()> {
+    shell_only(&webview)?;
+    engine(&state)?.move_in_queue(id, &direction).map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_set_seeding(webview: Webview, state: State<'_, AppState>, id: usize, on: bool) -> CmdResult<()> {
+    shell_only(&webview)?;
+    engine(&state)?.set_seeding(id, on).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_open_folder(app: AppHandle, webview: Webview, id: usize) -> CmdResult<()> {
+    shell_only(&webview)?;
+    let state = app.state::<AppState>();
+    let t = engine(&state)?.list().into_iter().find(|t| t.id == id).ok_or("торрент не найден")?;
+    // opens the folder only; downloaded files are never executed automatically
+    std::fs::create_dir_all(&t.output_folder).ok();
+    app.opener().open_path(t.output_folder.to_string_lossy(), None::<&str>).map_err(err)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentSettingsResult {
+    pub settings: TorrentSettings,
+    pub restart_required: bool,
+}
+
+#[tauri::command]
+pub fn torrent_settings_get(webview: Webview, state: State<'_, AppState>) -> CmdResult<TorrentSettings> {
+    shell_only(&webview)?;
+    Ok(engine(&state)?.settings())
+}
+
+#[tauri::command]
+pub fn torrent_settings_set(webview: Webview, state: State<'_, AppState>, settings: TorrentSettings) -> CmdResult<TorrentSettingsResult> {
+    shell_only(&webview)?;
+    let e = engine(&state)?;
+    let restart_required = e.set_settings(settings).map_err(err)?;
+    Ok(TorrentSettingsResult { settings: e.settings(), restart_required })
+}
+
+#[tauri::command]
+pub fn torrent_history(webview: Webview, state: State<'_, AppState>) -> CmdResult<Vec<HistoryEntry>> {
+    shell_only(&webview)?;
+    Ok(engine(&state)?.history())
+}
+
+#[tauri::command]
+pub fn torrent_clear_history(webview: Webview, state: State<'_, AppState>) -> CmdResult<()> {
+    shell_only(&webview)?;
+    engine(&state)?.clear_history();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn torrent_free_space(webview: Webview, path: PathBuf) -> CmdResult<Option<u64>> {
+    shell_only(&webview)?;
+    Ok(vvvion_torrent::free_space(&path))
+}

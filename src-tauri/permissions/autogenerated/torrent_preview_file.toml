@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-torrent-preview-file"
+description = "Enables the torrent_preview_file command without any pre-configured scope."
+commands.allow = ["torrent_preview_file"]
+
+[[permission]]
+identifier = "deny-torrent-preview-file"
+description = "Denies the torrent_preview_file command without any pre-configured scope."
+commands.deny = ["torrent_preview_file"]
