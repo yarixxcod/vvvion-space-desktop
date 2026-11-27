@@ -24,10 +24,11 @@ async function (challenge) {
       const plan = request?.result;
       if (plan && typeof plan.active === "boolean" && typeof plan.blocked === "boolean") {
         const bytes = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
-        if (plan.token === null) {
+        const expires = typeof plan.until === "string" ? Date.parse(plan.until) : NaN;
+        if (plan.token === null && !plan.active && !plan.blocked && plan.until === null) {
           response = { state: "none" };
-        } else if (typeof plan.token === "string" && /^[A-Za-z0-9_-]{20,80}$/.test(plan.token)) {
-          const expires = typeof plan.until === "string" ? Date.parse(plan.until) : NaN;
+        } else if ((plan.token === null && !plan.active) ||
+            (typeof plan.token === "string" && /^[A-Za-z0-9_-]{20,80}$/.test(plan.token))) {
           response = {
             state: "plan", token: plan.token, active: plan.active, blocked: plan.blocked,
             quota: { upload: bytes(plan.uploadBytes), download: bytes(plan.downloadBytes),

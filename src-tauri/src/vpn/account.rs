@@ -55,7 +55,7 @@ pub(crate) enum Response {
     Unavailable,
     None,
     Plan {
-        token: String,
+        token: Option<String>,
         active: bool,
         blocked: bool,
         quota: Quota,
@@ -129,10 +129,9 @@ impl Service {
         self.account
             .iter()
             .chain(self.profiles.iter().filter(|profile| {
-                !self
-                    .account
-                    .as_ref()
-                    .is_some_and(|account| account.source == profile.source)
+                !self.account.as_ref().is_some_and(|account| {
+                    account.source.is_some() && account.source == profile.source
+                })
             }))
     }
 
@@ -168,8 +167,12 @@ impl Service {
                 quota,
             } => (token, active, blocked, quota),
         };
-        let source = format!("{SITE_PREFIX}{token}");
-        if !vvvion_vpn::valid_site_url(&source) {
+        let source = token.map(|token| format!("{SITE_PREFIX}{token}"));
+        if source
+            .as_deref()
+            .is_some_and(|url| !vvvion_vpn::valid_site_url(url))
+            || (active && source.is_none())
+        {
             return Err(Failure("Сайт передал некорректную подписку"));
         }
         let exhausted = match (quota.upload, quota.download, quota.total) {
@@ -180,7 +183,7 @@ impl Service {
         if self
             .account
             .as_ref()
-            .is_some_and(|profile| profile.source.as_deref() != Some(&source))
+            .is_some_and(|profile| profile.source != source)
             || (!available && self.session_account)
         {
             self.forget_account()?;
@@ -189,7 +192,7 @@ impl Service {
         let mut profile = self.account.take().unwrap_or_else(|| Profile {
             id: PROFILE_ID.into(),
             name: "VVVion Connect".into(),
-            source: Some(source.clone()),
+            source: source.clone(),
             quota: Quota::default(),
             nodes: Vec::new(),
             interval: 3600,
@@ -206,7 +209,8 @@ impl Service {
                     && now.saturating_sub(profile.updated) >= profile.interval));
         self.account = Some(profile);
         if needs_nodes {
-            let mut loaded = self.load_profile(&source, Some("VVVion Connect")).await?;
+            let source = source.as_deref().ok_or(Failure("Подписка недоступна"))?;
+            let mut loaded = self.load_profile(source, Some("VVVion Connect")).await?;
             loaded.id = PROFILE_ID.into();
             let previous = self
                 .account
@@ -216,7 +220,7 @@ impl Service {
             let local_count = self
                 .profiles
                 .iter()
-                .filter(|p| p.source.as_deref() != Some(&source))
+                .filter(|p| p.source.as_deref() != Some(source))
                 .map(|p| p.nodes.len())
                 .sum::<usize>();
             if loaded.nodes.len() + local_count > vvvion_vpn::MAX_NODES {

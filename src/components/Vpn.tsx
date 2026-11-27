@@ -34,7 +34,7 @@ function TrafficChart({ history }: { history: [number, number][] }) {
 
 function Quota({ profile }: { profile: VpnProfile }) {
   const { total, upload, download, expire } = profile.quota;
-  if (!profile.subscription && !total && !expire) return null;
+  if (profile.id !== accountId && !profile.subscription && !total && !expire) return null;
   const used = upload !== null && download !== null ? upload + download : null;
   const remaining = used !== null && total !== null && total > 0 ? Math.max(0, total - used) : null;
   return <div className="vpn-quota">
