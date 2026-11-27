@@ -1,3 +1,4 @@
+pub(crate) mod account;
 pub mod commands;
 #[cfg(windows)]
 #[path = "windows.rs"]
@@ -61,6 +62,10 @@ pub struct Status {
 pub struct Service {
     path: PathBuf,
     profiles: Vec<Profile>,
+    account: Option<Profile>,
+    account_state: account::SyncState,
+    session_account: bool,
+    session_tags: Vec<String>,
     preview: Option<Profile>,
     session: Option<Session>,
     selected: String,
@@ -90,6 +95,10 @@ impl Service {
         Ok(Self {
             path,
             profiles,
+            account: None,
+            account_state: account::SyncState::default(),
+            session_account: false,
+            session_tags: Vec::new(),
             preview: None,
             session: None,
             selected: "auto".into(),
@@ -145,7 +154,7 @@ impl Service {
     fn subscription_notices(&mut self) -> Vec<(&'static str, &'static str)> {
         let now = unix_time();
         let mut messages = Vec::new();
-        for profile in &self.profiles {
+        for profile in self.account.iter().chain(&self.profiles) {
             if let Some(expire) = profile.quota.expire.filter(|expire| *expire > now) {
                 let remaining = expire - now;
                 let threshold = if remaining <= 86_400 {
@@ -294,7 +303,10 @@ impl Service {
     }
 
     fn list(&self) -> Value {
-        json!(self.profiles.iter().map(Profile::view).collect::<Vec<_>>())
+        json!(self
+            .active_profiles()
+            .map(Profile::view)
+            .collect::<Vec<_>>())
     }
 
     async fn preview(&mut self, text: &str, name: Option<&str>) -> Result<Value> {
@@ -413,9 +425,15 @@ impl Service {
         platform::restore_proxy(&backup)
             .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))?;
         self.error = None;
-        match Session::start(&self.profiles, Some(&backup), &selected, &self.settings).await {
+        let profiles = self.active_profiles().cloned().collect::<Vec<_>>();
+        match Session::start(&profiles, Some(&backup), &selected, &self.settings).await {
             Ok(session) => {
+                self.session_tags = self.node_tags();
                 self.session = Some(session);
+                self.session_account = self
+                    .account
+                    .as_ref()
+                    .is_some_and(|p| p.nodes.iter().any(|n| n.outbound.is_some()));
                 self.active = None;
                 self.selected = selected;
                 Ok(self.status())
@@ -476,6 +494,8 @@ impl Service {
 
     pub fn disconnect(&mut self) -> Result<()> {
         self.retry = None;
+        self.session_account = false;
+        self.session_tags.clear();
         self.active = None;
         self.error = None;
         if let Some(mut session) = self.session.take() {
@@ -490,6 +510,9 @@ impl Service {
             return Err(Failure("Сервер больше не доступен"));
         }
         if let Some(session) = &self.session {
+            if selected != "auto" && !self.session_tags.contains(&selected) {
+                return Err(Failure("Переподключите VPN, чтобы выбрать новый сервер"));
+            }
             check(
                 session
                     .request(Method::PUT, "proxies/proxy")
@@ -503,8 +526,7 @@ impl Service {
     }
 
     fn node_tags(&self) -> Vec<String> {
-        self.profiles
-            .iter()
+        self.active_profiles()
             .flat_map(|p| {
                 p.nodes
                     .iter()
@@ -521,11 +543,13 @@ impl Service {
             return Err(Failure("Выберите до восьми доступных серверов"));
         }
         let temporary;
-        let session = if let Some(session) = &self.session {
-            session
-        } else {
-            temporary = Session::start(&self.profiles, None, "auto", &self.settings).await?;
-            &temporary
+        let session = match &self.session {
+            Some(session) if tags.iter().all(|tag| self.session_tags.contains(tag)) => session,
+            _ => {
+                let profiles = self.active_profiles().cloned().collect::<Vec<_>>();
+                temporary = Session::start(&profiles, None, "auto", &self.settings).await?;
+                &temporary
+            }
         };
         let mut requests = tokio::task::JoinSet::new();
         for id in tags {
@@ -553,8 +577,7 @@ impl Service {
 
     async fn diagnostics(&mut self, selected: &str) -> Result<Value> {
         let (profile, node) = self
-            .profiles
-            .iter()
+            .active_profiles()
             .find_map(|profile| {
                 profile
                     .nodes

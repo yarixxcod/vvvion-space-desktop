@@ -16,8 +16,24 @@ async fn service<'a>(webview: &Webview, state: &'a AppState) -> CmdResult<&'a Mu
         .map_err(Into::into)
 }
 
-fn emit(app: &AppHandle, status: &Status) {
+pub(super) fn emit(app: &AppHandle, status: &Status) {
     let _ = app.emit_to("shell", "vpn-state", status);
+}
+
+#[tauri::command]
+pub async fn vpn_account_status(
+    app: AppHandle,
+    webview: Webview,
+) -> CmdResult<super::account::SyncState> {
+    let state = app.state::<AppState>();
+    let vpn = service(&webview, &state).await?.lock().await;
+    Ok(vpn.account_state)
+}
+
+#[tauri::command]
+pub fn vpn_sync_account(app: AppHandle, webview: Webview) -> CmdResult<()> {
+    shell_only(&webview)?;
+    super::account::request(&app).map_err(Into::into)
 }
 
 #[tauri::command]
@@ -203,6 +219,7 @@ pub fn watch(app: &AppHandle) {
                 }
             }
         }
+        let mut last_account_check = std::time::Instant::now();
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             let state = app.state::<AppState>();
@@ -215,6 +232,12 @@ pub fn watch(app: &AppHandle) {
             let Ok(mut vpn) = mutex.try_lock() else {
                 continue;
             };
+            if vpn.session_account
+                && last_account_check.elapsed() >= std::time::Duration::from_secs(75)
+            {
+                last_account_check = std::time::Instant::now();
+                let _ = super::account::request(&app);
+            }
             let before = vpn.session.is_some();
             vpn.check_alive();
             if before && vpn.session.is_none() {

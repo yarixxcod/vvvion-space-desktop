@@ -39,7 +39,7 @@ fn engine(state: &AppState) -> CmdResult<Arc<Engine>> {
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub enum SiteAction {
+pub(crate) enum SiteAction {
     Shortcut { key: String },
     TorrentFile { name: String, data: String },
     Path { path: String },
@@ -56,6 +56,7 @@ pub enum SiteAction {
     },
     /// The site hands a magnet link to VVVion Torrents (opens the preview dialog only).
     Magnet { uri: String },
+    VpnAccount { challenge: String, response: crate::vpn::account::Response },
     VpnImport { url: String, name: Option<String> },
 }
 
@@ -85,7 +86,7 @@ pub fn valid_magnet(uri: &str) -> bool {
 
 /// The only command the remote site may call.
 #[tauri::command]
-pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -> CmdResult<()> {
+pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -> CmdResult<()> {
     if webview.label() != "site" {
         return Err("forbidden".into());
     }
@@ -163,6 +164,9 @@ pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -
                 return Err("слишком много уведомлений".into());
             }
             crate::notify(&app, &title, &clip(body.trim(), 180));
+        }
+        SiteAction::VpnAccount { challenge, response } => {
+            crate::vpn::account::receive(&app, &webview, challenge, response).await?;
         }
         SiteAction::VpnImport { url, name } => {
             let import = nav::VpnImport::new(url, name).ok_or("Некорректная ссылка подписки VVVion")?;

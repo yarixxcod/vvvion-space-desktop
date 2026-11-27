@@ -56,6 +56,7 @@ pub struct AppState {
     pub settings: Mutex<AppSettings>,
     pub engine: tokio::sync::OnceCell<Arc<Engine>>,
     pub vpn: tokio::sync::OnceCell<tokio::sync::Mutex<vpn::Service>>,
+    pub(crate) vpn_account_request: Mutex<vpn::account::SyncRequest>,
     pub vpn_import: Mutex<Option<(String, Option<String>)>>,
     pub engine_error: Mutex<Option<String>>,
     pub downloads: Downloads,
@@ -335,7 +336,9 @@ fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
 }
 
 fn local_webview(label: &str, page: &str) -> WebviewBuilder<tauri::Wry> {
-    WebviewBuilder::new(label, WebviewUrl::App(page.into())).on_navigation(|url| {
+    WebviewBuilder::new(label, WebviewUrl::App(page.into()))
+        .initialization_script("Object.freeze(Object.prototype);")
+        .on_navigation(|url| {
         // the bundled UI only; dev server only in debug builds
         matches!(url.scheme(), "tauri")
             || url.host_str() == Some("tauri.localhost")
@@ -420,6 +423,8 @@ pub fn run() {
             commands::site_bridge,
             commands::shell_ready,
             vpn::commands::vpn_list,
+            vpn::commands::vpn_account_status,
+            vpn::commands::vpn_sync_account,
             vpn::commands::vpn_preview,
             vpn::commands::vpn_import,
             vpn::commands::vpn_refresh,
@@ -502,6 +507,7 @@ pub fn run() {
                 settings: Mutex::new(settings),
                 engine: tokio::sync::OnceCell::new(),
                 vpn: tokio::sync::OnceCell::new(),
+                vpn_account_request: Mutex::new(vpn::account::SyncRequest::default()),
                 vpn_import: Mutex::new(None),
                 engine_error: Mutex::new(None),
                 downloads: Downloads::default(),

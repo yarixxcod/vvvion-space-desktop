@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { api, on, type VpnProfile, type VpnSettings, type VpnSnapshot, type VpnStatus } from "../api";
+import { api, on, type VpnAccountState, type VpnProfile, type VpnSettings, type VpnSnapshot, type VpnStatus } from "../api";
 import { bytes, speed } from "../format";
 import { Icon } from "./Icon";
 import { Group, Item, NumItem, Segmented, ToggleItem } from "./Settings";
@@ -19,6 +19,8 @@ const duration = (seconds: number) =>
   [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map((part) => String(part).padStart(2, "0")).join(":");
 
+const vpnSpeed = (value: number) => value > 0 ? speed(value) : "0 Б/с";
+
 function TrafficChart({ history }: { history: [number, number][] }) {
   const limit = Math.max(1, ...history.flat());
   const points = (key: 0 | 1) => history.map((pair, i) =>
@@ -34,17 +36,39 @@ function Quota({ profile }: { profile: VpnProfile }) {
   const { total, upload, download, expire } = profile.quota;
   if (!profile.subscription && !total && !expire) return null;
   const used = upload !== null && download !== null ? upload + download : null;
+  const remaining = used !== null && total !== null && total > 0 ? Math.max(0, total - used) : null;
   return <div className="vpn-quota">
-    <span>{used !== null ? bytes(used) : "Расход неизвестен"}{total ? ` / ${bytes(total)}` : ""}</span>
-    <span>{expire ? `До ${new Date(expire * 1000).toLocaleDateString("ru")}` : "Срок не указан"}</span>
+    <div className="vpn-quota-title">
+      <strong>{remaining !== null ? `Осталось ${bytes(remaining)}` : total === 0 ? "Без лимита трафика" : "Остаток трафика неизвестен"}</strong>
+      <span>{expire ? `До ${new Date(expire * 1000).toLocaleDateString("ru")}` : "Срок не указан"}</span>
+    </div>
     {total != null && total > 0 && used !== null && <progress aria-label="Расход квоты" value={Math.min(used, total)} max={total} />}
+    <div className="vpn-quota-details">
+      <span>{used !== null ? `Использовано ${bytes(used)}` : "Сервер не передал расход"}</span>
+      {total !== null && total > 0 && <span>Лимит {bytes(total)}</span>}
+    </div>
   </div>;
 }
 
-export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: number; onIncomingHandled: () => void; onStatus: (status: VpnStatus) => void }) {
+const accountId = "vvvion-connect";
+const accountMessages: Record<VpnAccountState, string> = {
+  loading: "Проверяем подписку в вашем аккаунте…",
+  ready: "Подписка из вашего аккаунта",
+  empty: "В аккаунте пока нет подписки",
+  guest: "Войдите на сайт внутри приложения, чтобы подтянуть подписку",
+  unavailable: "Не удалось обновить данные подписки",
+  blocked: "Доступ по подписке ограничен",
+  expired: "Срок подписки истёк",
+  exhausted: "Лимит трафика исчерпан",
+};
+
+export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices }: {
+  incoming: number; onIncomingHandled: () => void; onStatus: (status: VpnStatus) => void; onOpenServices: () => void;
+}) {
   const [tab, setTab] = useState(0);
   const [status, setStatus] = useState<VpnStatus>(empty);
   const [preferences, setPreferences] = useState<VpnSettings | null>(null);
+  const [accountState, setAccountState] = useState<VpnAccountState>("loading");
   const [profiles, setProfiles] = useState<VpnProfile[]>([]);
   const [snapshot, setSnapshot] = useState<VpnSnapshot | null>(null);
   const [history, setHistory] = useState<[number, number][]>([]);
@@ -91,8 +115,22 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: 
     let active = true;
     void api.vpnList().then((items) => active && setProfiles(items)).catch((err) => active && setMessage(String(err)));
     void api.vpnSettings().then((settings) => active && setPreferences(settings)).catch((err) => active && setMessage(String(err)));
-    const listener = on<VpnProfile[]>("vpn-profiles", (items) => { if (active) { setProfiles(items); setLatency({}); } });
-    return () => { active = false; void listener.then((unlisten) => unlisten()).catch(() => {}); };
+    const profilesListener = on<VpnProfile[]>("vpn-profiles", (items) => { if (active) { setProfiles(items); setLatency({}); } });
+    const accountListener = on<VpnAccountState>("vpn-account-state", (state) => { if (active) setAccountState(state); });
+    const sync = () => { void api.vpnSyncAccount().catch(() => active && setAccountState("unavailable")); };
+    void Promise.all([profilesListener, accountListener]).then(async () => {
+      const state = await api.vpnAccountStatus();
+      if (active) { setAccountState(state); sync(); }
+    }).catch(() => active && setAccountState("unavailable"));
+    const refresh = () => { if (!document.hidden) sync(); };
+    const interval = setInterval(refresh, 75_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+      for (const listener of [profilesListener, accountListener]) void listener.then((unlisten) => unlisten()).catch(() => {});
+    };
   }, []);
 
   useEffect(() => {
@@ -138,6 +176,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: 
     if (!dialogOpen && dialog?.open) dialog.close();
   }, [dialogOpen]);
 
+  const account = profiles.find((profile) => profile.id === accountId);
   const available = profiles.flatMap((profile) => profile.nodes.flatMap((node, index) =>
     node.supported ? [tag(profile.id, index)] : []));
   const selected = status.selected === "auto" || available.includes(status.selected) ? status.selected : "auto";
@@ -195,7 +234,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: 
 
   return <section className="vpn-panel">
     <div className="vpn-heading">
-      <h1>VVVion VPN</h1>
+      <div className="vpn-brand"><span className="vpn-brand-icon"><Icon name="shield" /></span><h1>VVVion VPN</h1></div>
       <button className="btn primary" disabled={busy} onClick={() => { setMessage(""); setImporting(true); }}>
         <Icon name="plus" /> Добавить
       </button>
@@ -220,15 +259,29 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: 
           {status.connected && <time>{duration(status.uptime)}</time>}
         </section>
         <section className="vpn-card vpn-traffic">
-          <h2>Трафик</h2>
+          <h2>Трафик за сессию</h2>
           <div className="vpn-rates">
-            <div><span>↓ Загрузка</span><strong>{speed(traffic?.down ?? 0)}</strong><small>{bytes(traffic?.download ?? 0)} за сессию</small></div>
-            <div><span>↑ Отдача</span><strong>{speed(traffic?.up ?? 0)}</strong><small>{bytes(traffic?.upload ?? 0)} за сессию</small></div>
+            <div><span>↓ Загрузка</span><strong>{vpnSpeed(traffic?.down ?? 0)}</strong><small>{bytes(traffic?.download ?? 0)} за сессию</small></div>
+            <div><span>↑ Отдача</span><strong>{vpnSpeed(traffic?.up ?? 0)}</strong><small>{bytes(traffic?.upload ?? 0)} за сессию</small></div>
           </div>
           <TrafficChart history={history} />
-          {activeProfile && <Quota profile={activeProfile} />}
+
         </section>
       </div>}
+      {tab === 0 && <section className="vpn-card vpn-plan">
+        <div className="vpn-group-title">
+          <div><h2>VVVion Connect</h2><small role="status">{accountMessages[accountState] ?? accountMessages.loading}</small></div>
+          <div className="vpn-actions">
+            <button className="btn" onClick={() => { void api.vpnSyncAccount().catch(() => setAccountState("unavailable")); }}>Обновить</button>
+            {(accountState === "guest" || accountState === "empty" || accountState === "expired" || accountState === "exhausted") &&
+              <button className="btn primary" onClick={onOpenServices}>{accountState === "guest" ? "Открыть сайт" : "Открыть сервисы"}</button>}
+          </div>
+        </div>
+        {account && <Quota profile={account} />}
+      </section>}
+      {tab === 0 && activeProfile?.subscription && activeProfile.id !== accountId && <section className="vpn-card vpn-plan">
+        <h2>{activeProfile.name}</h2><Quota profile={activeProfile} />
+      </section>}
       {tab === 1 && <div className="vpn-servers">
         <div className="vpn-actions">
           <button className={`btn ${selected === "auto" ? "primary" : ""}`} disabled={busy || !available.length}
@@ -239,14 +292,14 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: 
         {profiles.map((profile) => <section className="vpn-card vpn-group" key={profile.id}>
           <div className="vpn-group-title">
             <div><h2>{profile.name}</h2>
-              {profile.subscription && <small>Обновлено {new Date(profile.updated * 1000).toLocaleString("ru")}</small>}
+              {profile.subscription && profile.updated > 0 && <small>Обновлено {new Date(profile.updated * 1000).toLocaleString("ru")}</small>}
             </div>
-            <div className="vpn-actions">
+            {profile.id !== accountId && <div className="vpn-actions">
               {profile.subscription && <button className="btn" disabled={busy || status.connected}
                 onClick={() => void run(async () => { setProfiles(await api.vpnRefresh(profile.id)); setLatency({}); })}>Обновить</button>}
               <button className="btn" disabled={busy} onClick={() => { setMessage(""); setRenameDraft(profile.name); setRenaming(profile); }}>Переименовать</button>
               <button className="btn" disabled={busy || status.connected} onClick={() => { setMessage(""); setRemoving(profile); }}>Удалить</button>
-            </div>
+            </div>}
           </div>
           <Quota profile={profile} />
           {!profile.nodes.length && <p>В подписке сейчас нет серверов. Проверьте срок действия и квоту.</p>}

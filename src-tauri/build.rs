@@ -5,6 +5,8 @@ fn main() {
         "site_bridge",
         "shell_ready",
         "vpn_list",
+        "vpn_account_status",
+        "vpn_sync_account",
         "vpn_preview",
         "vpn_import",
         "vpn_refresh",

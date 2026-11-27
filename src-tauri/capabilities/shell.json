@@ -11,6 +11,8 @@
     "core:event:default",
     "allow-shell-ready",
     "allow-vpn-list",
+    "allow-vpn-account-status",
+    "allow-vpn-sync-account",
     "allow-vpn-preview",
     "allow-vpn-import",
     "allow-vpn-refresh",
