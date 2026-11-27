@@ -201,7 +201,7 @@ impl Engine {
     }
 
     pub fn persist(&self) {
-        let st = self.state.lock().clone();
+        let st = self.state.lock();
         if let Err(e) = store::save(&self.data_dir, &st) {
             tracing::warn!("failed to save torrent state: {e:#}");
         }

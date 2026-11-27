@@ -6,5 +6,12 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
-  build: { target: "es2022", outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 800 },
+  build: {
+    target: "es2022",
+    outDir: "dist",
+    sourcemap: false,
+    chunkSizeWarningLimit: 800,
+    // two pages: the shell (sidebar + native panels) and the custom window caption
+    rollupOptions: { input: { main: "index.html", titlebar: "titlebar.html" } },
+  },
 });

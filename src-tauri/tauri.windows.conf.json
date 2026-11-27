@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/sing-box"],
+    "resources": {
+      "sidecar/sing-box.LICENSE": "licenses/sing-box.LICENSE",
+      "sidecar/sing-box.SOURCE.txt": "licenses/sing-box.SOURCE.txt",
+      "sidecar/vpn-rules/": "vpn-rules/",
+      "sidecar/russia-v2ray-rules-dat.LICENSE": "licenses/GPL-3.0.txt",
+      "sidecar/rules.lock.json": "licenses/vpn-rules.sources.json"
+    }
+  }
+}

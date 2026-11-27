@@ -33,7 +33,9 @@ pub enum NavDecision {
 }
 
 pub fn is_site(url: &Url) -> bool {
-    url.scheme() == "https" && matches!(url.host_str(), Some(SITE_HOST) | Some("www.vvvion.space"))
+    url.scheme() == "https"
+        && url.port().is_none()
+        && matches!(url.host_str(), Some(SITE_HOST) | Some("www.vvvion.space"))
 }
 
 fn host_matches(host: &str, allowed: &str) -> bool {
@@ -73,8 +75,18 @@ pub fn safe_site_path(path: &str) -> Option<String> {
     if p.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\' || c == '<' || c == '>' || c == '"' || c == '`') {
         return None;
     }
-    if p.contains("://") || p.starts_with("/api/") {
+    if p.contains("://") {
         return None;
+    }
+    let url = Url::parse(&format!("{SITE_ORIGIN}{p}")).ok()?;
+    if url.path() == "/api" || url.path().starts_with("/api/") {
+        return None;
+    }
+    if url.path().trim_end_matches('/') == "/c/chat" {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("place", "chat");
+        query.extend_pairs(url.query_pairs().filter(|(key, _)| key != "place"));
+        return Some(format!("/?{}", query.finish()));
     }
     Some(p.to_string())
 }
@@ -84,6 +96,58 @@ pub enum OpenRequest {
     Magnet(String),
     TorrentFile(PathBuf),
     SitePath(String),
+    VpnImport(VpnImport),
+}
+
+#[derive(PartialEq, Eq)]
+pub struct VpnImport {
+    pub url: String,
+    pub name: Option<String>,
+}
+
+impl std::fmt::Debug for VpnImport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("VpnImport { .. }")
+    }
+}
+
+impl VpnImport {
+    pub fn new(url: String, name: Option<String>) -> Option<Self> {
+        crate::vpn::vpn_url(&url).then(|| Self {
+            url,
+            name: name.map(|name| vvvion_vpn::label(&name)),
+        })
+    }
+}
+
+pub fn vpn_import_allowed() -> bool {
+    use std::time::{Duration, Instant};
+    static TIMES: parking_lot::Mutex<Vec<Instant>> = parking_lot::const_mutex(Vec::new());
+    let mut times = TIMES.lock();
+    let now = Instant::now();
+    times.retain(|time| now.duration_since(*time) < Duration::from_secs(30));
+    if times.len() >= 3 {
+        return false;
+    }
+    times.push(now);
+    true
+}
+
+fn parse_vpn_import(url: &Url) -> Option<VpnImport> {
+    if url.path() != "/import" || url.fragment().is_some() || !url.username().is_empty()
+        || url.password().is_some() || url.port().is_some() {
+        return None;
+    }
+    let mut source = None;
+    let mut title = None;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "url" if source.is_none() => source = Some(value.into_owned()),
+            "name" if title.is_none() => title = Some(value.into_owned()),
+            _ => return None,
+        }
+    }
+    VpnImport::new(source?, title)
 }
 
 /// Parses command-line arguments Windows passes when the user opens a magnet link,
@@ -101,8 +165,16 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
                 out.push(OpenRequest::Magnet(a));
             }
         } else if lower.starts_with("vvvion://") {
-            // vvvion://open/c/chat -> /c/chat
+            // vvvion://open/c/chat -> /?place=chat
             if let Ok(u) = Url::parse(&a) {
+                if u.host_str() == Some("vpn") {
+                    if a.len() <= 1024 {
+                        if let Some(import) = parse_vpn_import(&u) {
+                            out.push(OpenRequest::VpnImport(import));
+                        }
+                    }
+                    continue;
+                }
                 let path = match u.host_str() {
                     Some("open") | None => u.path().to_string(),
                     Some(h) => format!("/{h}{}", u.path()),
@@ -134,6 +206,20 @@ mod tests {
     }
 
     #[test]
+    fn vpn_import_deep_link_is_restricted_and_redacted() {
+        let token = "test-only-token-012345";
+        let url = format!("https://vvvion.space/api/vpn/{token}");
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("url", &url);
+        let link = format!("vvvion://vpn/import?{}", query.finish());
+        let parsed = parse_args(["vvvion".into(), link.clone()]);
+        assert!(matches!(&parsed[..], [OpenRequest::VpnImport(import)] if import.url == url));
+        assert!(!format!("{parsed:?}").contains(token));
+        assert!(parse_args(["vvvion".into(), format!("{link}&url=other")]).is_empty());
+        assert!(parse_args(["vvvion".into(), "vvvion://vpn/open?url=https://example.org".into()]).is_empty());
+    }
+
+    #[test]
     fn site_and_auth_are_allowed() {
         assert_eq!(decide(&u("https://vvvion.space/c/chat")), NavDecision::Allow);
         assert_eq!(decide(&u("https://auth.grok.me/oauth2/authorize?x=1")), NavDecision::Allow);
@@ -146,6 +232,7 @@ mod tests {
         assert!(matches!(decide(&u("http://vvvion.space/")), NavDecision::External(_)));
         assert!(matches!(decide(&u("https://vvvion.space.evil.com/")), NavDecision::External(_)));
         assert!(matches!(decide(&u("https://evilvvvion.space/")), NavDecision::External(_)));
+        assert!(matches!(decide(&u("https://vvvion.space:8443/")), NavDecision::External(_)));
     }
 
     #[test]
@@ -158,12 +245,15 @@ mod tests {
 
     #[test]
     fn site_paths() {
-        assert_eq!(safe_site_path("/c/chat"), Some("/c/chat".into()));
+        assert_eq!(safe_site_path("/c/chat"), Some("/?place=chat".into()));
+        assert_eq!(safe_site_path("/c/chat?place=shop&lang=ru"), Some("/?place=chat&lang=ru".into()));
         assert_eq!(safe_site_path("/chat/abc?x=1"), Some("/chat/abc?x=1".into()));
         assert_eq!(safe_site_path("//evil.com"), None);
         assert_eq!(safe_site_path("https://evil.com"), None);
         assert_eq!(safe_site_path("/a\\b"), None);
         assert_eq!(safe_site_path("/api/auth/sign-out"), None);
+        assert_eq!(safe_site_path("/api?x=1"), None);
+        assert_eq!(safe_site_path("/c/%2e%2e/api/auth/sign-out"), None);
         assert_eq!(safe_site_path("/x\"onload"), None);
     }
 

@@ -23,7 +23,7 @@ export function DownloadsPanel() {
           <h1>Загрузки</h1>
           <p className="muted small">Файлы, скачанные с VVVion Space (Диск, вложения, музыка). Папку можно изменить в настройках.</p>
         </div>
-        <button className="btn" onClick={() => void api.clearDownloads().then(() => api.downloads().then(setItems))}>
+        <button className="btn" onClick={() => void api.clearDownloads().then(api.downloads).then(setItems).catch((e) => toast(String(e)))}>
           Очистить список
         </button>
       </header>
@@ -50,7 +50,7 @@ export function DownloadsPanel() {
                 <button className="btn" onClick={() => void api.openDownload(d.id).catch((e) => toast(String(e)))} title={d.risky ? "Исполняемые файлы не запускаются — будет показана папка" : "Открыть"}>
                   {d.risky ? "Показать" : "Открыть"}
                 </button>
-                <button className="icon-btn" title="Показать в папке" onClick={() => void api.revealDownload(d.id).catch((e) => toast(String(e)))}>
+                <button className="icon-btn" title="Показать в папке" aria-label="Показать в папке" onClick={() => void api.revealDownload(d.id).catch((e) => toast(String(e)))}>
                   <Icon name="folder" />
                 </button>
               </>

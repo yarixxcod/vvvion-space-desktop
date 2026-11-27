@@ -21,7 +21,7 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     format!("{e:#}")
 }
 
-fn shell_only(w: &Webview) -> CmdResult<()> {
+pub(crate) fn shell_only(w: &Webview) -> CmdResult<()> {
     if w.label() != "shell" {
         return Err("forbidden".into());
     }
@@ -37,9 +37,9 @@ fn engine(state: &AppState) -> CmdResult<Arc<Engine>> {
 
 // ------------------------------------------------------------------ site bridge
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub enum SiteAction {
+pub(crate) enum SiteAction {
     Shortcut { key: String },
     TorrentFile { name: String, data: String },
     Path { path: String },
@@ -56,6 +56,8 @@ pub enum SiteAction {
     },
     /// The site hands a magnet link to VVVion Torrents (opens the preview dialog only).
     Magnet { uri: String },
+    VpnAccount { challenge: String, response: crate::vpn::account::Response },
+    VpnImport { url: String, name: Option<String> },
 }
 
 /// At most 6 site notifications per 30 seconds: a page bug cannot spam the desktop.
@@ -84,7 +86,7 @@ pub fn valid_magnet(uri: &str) -> bool {
 
 /// The only command the remote site may call.
 #[tauri::command]
-pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -> CmdResult<()> {
+pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -> CmdResult<()> {
     if webview.label() != "site" {
         return Err("forbidden".into());
     }
@@ -95,9 +97,14 @@ pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -
     let state = app.state::<AppState>();
     match action {
         SiteAction::Shortcut { key } => {
-            const KEYS: &[&str] = &["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9", "Ctrl+Shift+T", "Ctrl+Shift+D", "Ctrl+,"];
+            const KEYS: &[&str] = &["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9", "Ctrl+Shift+T", "Ctrl+Shift+V", "Ctrl+Shift+D", "Ctrl+,"];
             if KEYS.contains(&key.as_str()) {
                 let _ = app.emit_to("shell", "shortcut", key);
+            } else if key == "F11" {
+                crate::chrome::toggle_fullscreen(&app);
+            } else if key == "Escape" {
+                // only ever leaves fullscreen; sent when the page did not handle Esc itself
+                crate::chrome::set_fullscreen(&app, false);
             }
         }
         SiteAction::TorrentFile { name, data } => {
@@ -157,6 +164,16 @@ pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -
                 return Err("слишком много уведомлений".into());
             }
             crate::notify(&app, &title, &clip(body.trim(), 180));
+        }
+        SiteAction::VpnAccount { challenge, response } => {
+            crate::vpn::account::receive(&app, &webview, challenge, response).await?;
+        }
+        SiteAction::VpnImport { url, name } => {
+            let import = nav::VpnImport::new(url, name).ok_or("Некорректная ссылка подписки VVVion")?;
+            if !nav::vpn_import_allowed() {
+                return Err("Слишком много запросов импорта".into());
+            }
+            handle_open(&app, OpenRequest::VpnImport(import));
         }
         SiteAction::Magnet { uri } => {
             if !valid_magnet(&uri) {
@@ -285,6 +302,9 @@ pub fn app_settings_set(app: AppHandle, webview: Webview, settings: AppSettings)
         if let Some(site) = app.get_webview("site") {
             let _ = site.set_zoom(new.zoom);
         }
+    }
+    if old.theme != new.theme {
+        crate::chrome::broadcast(&app);
     }
     if old.global_media_keys != new.global_media_keys {
         set_global_media_keys(&app, new.global_media_keys);
@@ -438,6 +458,23 @@ pub fn set_view_mode(app: AppHandle, webview: Webview, mode: String) -> CmdResul
     Ok(())
 }
 
+/// Window buttons of the custom title bar (and F11 / Esc from the shell).
+#[tauri::command]
+pub fn window_control(app: AppHandle, webview: Webview, action: String) -> CmdResult<()> {
+    if !matches!(webview.label(), "titlebar" | "shell") {
+        return Err("forbidden".into());
+    }
+    crate::chrome::control(&app, &action)
+}
+
+#[tauri::command]
+pub fn window_state(app: AppHandle, webview: Webview) -> CmdResult<crate::chrome::WindowInfo> {
+    if !matches!(webview.label(), "titlebar" | "shell") {
+        return Err("forbidden".into());
+    }
+    Ok(crate::chrome::info(&app))
+}
+
 pub fn media_action(app: &AppHandle, action: &str) {
     let action = match action {
         "toggle" | "play" | "pause" | "nexttrack" | "previoustrack" => action,
@@ -473,6 +510,9 @@ pub fn downloads_list(webview: Webview, state: State<'_, AppState>) -> CmdResult
 pub fn downloads_open(app: AppHandle, webview: Webview, id: u64) -> CmdResult<()> {
     shell_only(&webview)?;
     let d = app.state::<AppState>().downloads.get(id).ok_or("не найдено")?;
+    if d.state != "done" {
+        return Err("файл ещё недоступен".into());
+    }
     if d.risky {
         // never launch executables automatically; show them in Explorer instead
         return app.opener().reveal_item_in_dir(&d.path).map_err(err);

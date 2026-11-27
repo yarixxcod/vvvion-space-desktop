@@ -155,7 +155,49 @@ export interface AppInfo {
   platform: string;
 }
 
+export type VpnAccountState = "loading" | "ready" | "empty" | "guest" | "unavailable" | "blocked" | "expired" | "exhausted";
+
+export interface VpnProfile {
+  id: string; name: string; subscription: boolean; updated: number;
+  quota: { upload: number | null; download: number | null; total: number | null; expire: number | null };
+  nodes: { name: string; kind: string; transport: string; warning: string | null; supported: boolean }[];
+}
+
+export interface VpnSettings {
+  routing: "all" | "regionalDirect" | "blockedOnly";
+  direct: string; proxy: string; block: string; doh: string;
+  fragment: boolean; autoconnect: boolean; reconnect: boolean;
+  upMbps: number; downMbps: number; urltestMinutes: number;
+}
+
+export interface VpnStatus {
+  connected: boolean; reconnecting: boolean; selected: string; active: string | null; uptime: number; error: string | null;
+}
+
+export interface VpnSnapshot {
+  status: VpnStatus;
+  traffic: { upload: number; download: number; up: number; down: number };
+  connections: { id: string; host: string; chains: string[]; rule: string; upload: number; download: number; start: string }[];
+}
+
 export const api = {
+  vpnSettings: () => invoke<VpnSettings>("vpn_settings"),
+  vpnSaveSettings: (settings: VpnSettings) => invoke<void>("vpn_save_settings", { settings }),
+  vpnAccountStatus: () => invoke<VpnAccountState>("vpn_account_status"),
+  vpnSyncAccount: () => invoke<void>("vpn_sync_account"),
+  vpnList: () => invoke<VpnProfile[]>("vpn_list"),
+  vpnPreview: (text?: string) => invoke<VpnProfile>("vpn_preview", { text: text ?? null }),
+  vpnImport: (id: string, connect: boolean) => invoke<VpnProfile[]>("vpn_import", { id, connect }),
+  vpnRefresh: (id: string) => invoke<VpnProfile[]>("vpn_refresh", { id }),
+  vpnRemove: (id: string) => invoke<VpnProfile[]>("vpn_remove", { id }),
+  vpnRename: (id: string, name: string) => invoke<VpnProfile[]>("vpn_rename", { id, name }),
+  vpnConnect: (tag: string) => invoke<VpnStatus>("vpn_connect", { tag }),
+  vpnDisconnect: () => invoke<VpnStatus>("vpn_disconnect"),
+  vpnSelect: (tag: string) => invoke<VpnStatus>("vpn_select", { tag }),
+  vpnSnapshot: (connections: boolean) => invoke<VpnSnapshot>("vpn_snapshot", { connections }),
+  vpnDiagnostics: (tag: string) => invoke<{ tcp: boolean | null; latency: number | null; dns: boolean; received: number }>("vpn_diagnostics", { tag }),
+  vpnCheckLatency: (tags: string[]) => invoke<Record<string, number | null>>("vpn_check_latency", { tags }),
+  vpnCloseConnection: (id: string) => invoke<void>("vpn_close_connection", { id }),
   shellReady: () => invoke<void>("shell_ready"),
   appInfo: () => invoke<AppInfo>("app_info"),
   appSettings: () => invoke<AppSettings>("app_settings_get"),
@@ -169,6 +211,8 @@ export const api = {
   siteReload: () => invoke<void>("site_reload"),
   siteHistory: (back: boolean) => invoke<void>("site_history", { back }),
   setMode: (mode: "site" | "native") => invoke<void>("set_view_mode", { mode }),
+  windowControl: (action: WindowAction) => invoke<void>("window_control", { action }),
+  windowState: () => invoke<WindowInfo>("window_state"),
   media: (action: "toggle" | "nexttrack" | "previoustrack") => invoke<void>("media_control", { action }),
   mediaState: () => invoke<MediaState>("media_state"),
   downloads: () => invoke<SiteDownload[]>("downloads_list"),
@@ -205,3 +249,12 @@ export function on<T>(event: string, cb: (payload: T) => void): Promise<Unlisten
 }
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export interface WindowInfo {
+  maximized: boolean;
+  fullscreen: boolean;
+  focused: boolean;
+  theme: "system" | "light" | "dark" | string;
+}
+
+export type WindowAction = "minimize" | "toggleMaximize" | "toggleFullscreen" | "exitFullscreen" | "close";

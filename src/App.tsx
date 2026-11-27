@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, on, type AppSettings, type EngineSummary, type MediaState, type TorrentPreview } from "./api";
+import { api, on, type AppSettings, type EngineSummary, type MediaState, type WindowInfo, type TorrentPreview, type VpnStatus } from "./api";
 import { Sidebar, SITE_SECTIONS, type Panel } from "./components/Sidebar";
 import { TorrentsPanel } from "./components/Torrents";
 import { DownloadsPanel } from "./components/Downloads";
+import { VpnPanel } from "./components/Vpn";
 import { SettingsPanel } from "./components/Settings";
 import { Toasts, toast } from "./components/Toasts";
 
@@ -12,6 +13,9 @@ function applyTheme(theme: AppSettings["theme"] | undefined) {
 }
 
 export function App() {
+  const [vpnConnected, setVpnConnected] = useState(false);
+  const [vpnImport, setVpnImport] = useState(0);
+  const onVpnStatus = useCallback((status: VpnStatus) => setVpnConnected(status.connected), []);
   const [panel, setPanel] = useState<Panel>("site");
   const [sitePath, setSitePath] = useState("/");
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -21,10 +25,11 @@ export function App() {
   const [updateReady, setUpdateReady] = useState<{ version: string } | null>(null);
   const [incoming, setIncoming] = useState<{ magnet?: string; file?: string; preview?: TorrentPreview; seq: number } | null>(null);
   const seq = useRef(0);
+  const fullscreen = useRef(false);
 
   const show = useCallback((p: Panel) => {
     setPanel(p);
-    void api.setMode(p === "site" ? "site" : "native");
+    void api.setMode(p === "site" ? "site" : "native").catch((e) => toast(String(e)));
   }, []);
 
   const goSite = useCallback((path: string) => {
@@ -51,6 +56,11 @@ export function App() {
         if (m === "site") setPanel("site");
       }),
       on<string>("show-panel", (p) => setPanel(p as Panel)),
+      on<VpnStatus>("vpn-state", onVpnStatus),
+      on<void>("vpn-import", () => {
+        setPanel("vpn");
+        setVpnImport((n) => n + 1);
+      }),
       on<string>("site-path", (p) => setSitePath(p)),
       on<MediaState>("media-state", setMedia),
       on<string>("open-magnet", (magnet) => {
@@ -68,20 +78,32 @@ export function App() {
       on<string>("toast", (m) => toast(m)),
       on<string>("shortcut", (k) => handleShortcut(k)),
       on<{ version: string }>("update-ready", (u) => setUpdateReady(u)),
+      on<WindowInfo>("window-state", (w) => {
+        fullscreen.current = w.fullscreen;
+      }),
       on<string>("engine-error", (e) => toast(`Торрент-движок не запустился: ${e}`)),
     ];
-    void api.shellReady();
+    let active = true;
+    void Promise.all(unl)
+      .then(async () => {
+        if (active) await api.shellReady();
+      })
+      .catch((e) => {
+        if (active) toast(String(e));
+      });
     void api.updateReady().then((u) => u && setUpdateReady(u)).catch(() => {});
     void api.mediaState().then(setMedia).catch(() => {});
+    void api.windowState().then((w) => (fullscreen.current = w.fullscreen)).catch(() => {});
     const goOnline = () => setOnline(true);
     const goOffline = () => setOnline(false);
     window.addEventListener("online", goOnline);
     window.addEventListener("offline", goOffline);
     return () => {
+      active = false;
       mq.removeEventListener("change", onScheme);
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);
-      unl.forEach((p) => void p.then((f) => f()));
+      unl.forEach((p) => void p.then((f) => f()).catch(() => {}));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -111,6 +133,7 @@ export function App() {
         return;
       }
       if (key === "Ctrl+Shift+T" || key === "Ctrl+T") show("torrents");
+      else if (key === "Ctrl+Shift+V") show("vpn");
       else if (key === "Ctrl+Shift+D" || key === "Ctrl+J") show("downloads");
       else if (key === "Ctrl+,") show("settings");
     },
@@ -120,6 +143,16 @@ export function App() {
   // keyboard shortcuts when the shell has focus
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.code === "F11" && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        void api.windowControl("toggleFullscreen").catch(() => {});
+        return;
+      }
+      // Esc leaves fullscreen first, then closes the native panel
+      if (e.key === "Escape" && fullscreen.current && !document.querySelector(".modal")) {
+        void api.windowControl("exitFullscreen").catch(() => {});
+        return;
+      }
       if (e.key === "Escape" && panel !== "site" && !document.querySelector(".modal")) {
         show("site");
         return;
@@ -128,6 +161,10 @@ export function App() {
       let key: string | null = null;
       if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey) key = `Ctrl+${e.code.slice(5)}`;
       else if (e.code === "KeyT") key = e.shiftKey ? "Ctrl+Shift+T" : "Ctrl+T";
+      else if (e.code === "KeyV" && e.shiftKey) {
+        if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches("input, textarea"))) return;
+        key = "Ctrl+Shift+V";
+      }
       else if (e.code === "KeyD" && e.shiftKey) key = "Ctrl+Shift+D";
       else if (e.code === "KeyJ") key = "Ctrl+J";
       else if (e.code === "Comma") key = "Ctrl+,";
@@ -140,6 +177,11 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [panel, handleShortcut, show]);
 
+  const consumeIncoming = useCallback((id: number) => {
+    setIncoming((request) => (request?.seq === id ? null : request));
+  }, []);
+
+  const autoUpdate = settings?.checkUpdates ?? true;
   const compact = settings?.sidebarCompact ?? false;
 
   return (
@@ -153,6 +195,7 @@ export function App() {
         activeTorrents={summary ? summary.downloading : 0}
         onSite={goSite}
         onPanel={show}
+        vpnConnected={vpnConnected}
       />
       {panel !== "site" && (
         <main className="panel" key={panel}>
@@ -161,14 +204,18 @@ export function App() {
               Нет подключения к интернету. Разделы сайта недоступны, загрузки торрентов возобновятся автоматически.
             </div>
           )}
-          {panel === "torrents" && <TorrentsPanel incoming={incoming} summary={summary} />}
+          {panel === "torrents" && <TorrentsPanel incoming={incoming} onIncomingHandled={consumeIncoming} summary={summary} />}
+          {panel === "vpn" && <VpnPanel incoming={vpnImport} onIncomingHandled={() => setVpnImport(0)} onStatus={onVpnStatus} onOpenServices={() => goSite("/?place=services&svc=vpn")} />}
           {panel === "downloads" && <DownloadsPanel />}
           {panel === "settings" && <SettingsPanel appSettings={settings} onAppSettings={(s) => (setSettings(s), applyTheme(s.theme))} />}
         </main>
       )}
       {updateReady && panel !== "site" && (
         <div className="update-pill" role="status">
-          <span>Обновление {updateReady.version} скачано — установится само, когда приложение будет свёрнуто.</span>
+          <span>
+            Обновление {updateReady.version} скачано.
+            {autoUpdate && " Установится автоматически, когда приложение будет свёрнуто и свободно."}
+          </span>
           <button className="btn primary" onClick={() => void api.installUpdate().catch((e) => toast(String(e)))}>
             Перезапустить
           </button>

@@ -10,25 +10,17 @@ import { toast } from "./Toasts";
 
 type Tab = "active" | "done" | "history";
 
-function Ring({ value, status }: { value: number; status: string }) {
-  const r = 18;
-  const c = 2 * Math.PI * r;
-  return (
-    <svg className={`ring st-${status}`} width="46" height="46" viewBox="0 0 46 46" aria-hidden="true">
-      <circle cx="23" cy="23" r={r} className="ring-bg" />
-      <circle cx="23" cy="23" r={r} className="ring-fg" strokeDasharray={c} strokeDashoffset={c * (1 - value)} />
-      <text x="23" y="27" textAnchor="middle">
-        {Math.floor(value * 100)}
-      </text>
-    </svg>
-  );
-}
+const TABS = [
+  { id: "active", label: "Активные" },
+  { id: "done", label: "Завершённые" },
+  { id: "history", label: "История" },
+] as const;
 
 function Sparkline({ data }: { data: number[] }) {
   const max = Math.max(1, ...data);
   const pts = data.map((v, i) => `${(i / Math.max(1, data.length - 1)) * 160},${38 - (v / max) * 34}`).join(" ");
   return (
-    <svg className="spark" width="160" height="40" viewBox="0 0 160 40" aria-label="График скорости загрузки">
+    <svg className="spark" width="160" height="40" viewBox="0 0 160 40" aria-hidden="true">
       <polyline points={pts} />
     </svg>
   );
@@ -36,9 +28,11 @@ function Sparkline({ data }: { data: number[] }) {
 
 export function TorrentsPanel({
   incoming,
+  onIncomingHandled,
   summary,
 }: {
   incoming: { magnet?: string; file?: string; preview?: TorrentPreview; seq: number } | null;
+  onIncomingHandled: (id: number) => void;
   summary: EngineSummary | null;
 }) {
   const [list, setList] = useState<TorrentView[]>([]);
@@ -53,10 +47,12 @@ export function TorrentsPanel({
   const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null);
   const [confirm, setConfirm] = useState<{ id: number; name: string; files: boolean } | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [engineReady, setEngineReady] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const speeds = useRef<number[]>(Array(40).fill(0));
-  const [, force] = useState(0);
   const handled = useRef(0);
+  const menuTrigger = useRef<HTMLElement | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(() => {
     api
@@ -64,9 +60,9 @@ export function TorrentsPanel({
       .then((l) => {
         setList(l);
         setEngineError(null);
+        setEngineReady(true);
         const total = l.reduce((a, t) => a + t.downloadBps, 0);
         speeds.current = [...speeds.current.slice(1), total];
-        force((x) => x + 1);
       })
       .catch((e) => setEngineError(String(e)));
   }, []);
@@ -118,12 +114,13 @@ export function TorrentsPanel({
 
   // opened from Windows / the site
   useEffect(() => {
-    if (!incoming || incoming.seq === handled.current) return;
+    if (!incoming || incoming.seq === handled.current || (!incoming.preview && !engineReady)) return;
     handled.current = incoming.seq;
+    onIncomingHandled(incoming.seq);
     if (incoming.preview) setPreview(incoming.preview);
     else if (incoming.magnet) void openMagnet(incoming.magnet);
     else if (incoming.file) void openFile(incoming.file);
-  }, [incoming, openMagnet, openFile]);
+  }, [engineReady, incoming, onIncomingHandled, openMagnet, openFile]);
 
   // drag & drop .torrent files onto the panel
   useEffect(() => {
@@ -144,7 +141,8 @@ export function TorrentsPanel({
   // keyboard: Ctrl+O, Ctrl+V (magnet), Space, Delete
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.closest("input,textarea,select");
+      const target = e.target as HTMLElement;
+      const typing = target?.closest("input,textarea,select,[contenteditable=true]");
       if (document.querySelector(".modal")) return;
       if (e.ctrlKey && e.code === "KeyO") {
         e.preventDefault();
@@ -155,12 +153,13 @@ export function TorrentsPanel({
           .readText()
           .then((t) => (t.trim().toLowerCase().startsWith("magnet:") ? openMagnet(t) : toast("В буфере обмена нет magnet-ссылки")))
           .catch(() => toast("Нет доступа к буферу обмена — вставьте ссылку в поле"));
-      } else if (!typing && selected != null) {
+      } else if (!typing && !target?.closest("button, a") && !menu && selected != null) {
         const t = list.find((x) => x.id === selected);
         if (!t) return;
         if (e.code === "Space") {
           e.preventDefault();
-          void (t.status === "paused" || t.status === "completed" ? api.resume(t.id) : api.pause(t.id)).then(refresh);
+          void (t.status === "paused" || t.status === "completed" || t.status === "error" ? api.resume(t.id) : api.pause(t.id))
+            .then(refresh).catch((error) => toast(String(error)));
         } else if (e.code === "Delete") {
           e.preventDefault();
           setConfirm({ id: t.id, name: t.name, files: e.shiftKey });
@@ -169,7 +168,7 @@ export function TorrentsPanel({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [list, selected, pickFile, openMagnet, refresh]);
+  }, [list, menu, selected, pickFile, openMagnet, refresh]);
 
   useEffect(() => {
     const close = () => setMenu(null);
@@ -180,6 +179,10 @@ export function TorrentsPanel({
       window.removeEventListener("blur", close);
     };
   }, []);
+
+  useEffect(() => {
+    if (menu) menuRef.current?.querySelector("button")?.focus();
+  }, [menu]);
 
   const active = useMemo(() => list.filter((t) => !t.finished || t.status === "seeding" || t.status === "checking"), [list]);
   const done = useMemo(() => list.filter((t) => t.finished), [list]);
@@ -199,52 +202,54 @@ export function TorrentsPanel({
 
   return (
     <div className={`torrents ${dragOver ? "drag" : ""}`}>
-      <header className="panel-head">
+      <header className="panel-head torrent-head">
         <div>
           <h1>VVVion Torrents</h1>
-          <p className="muted small">
-            ↓ {speed(totalDown)} · ↑ {speed(totalUp)}
-            {summary && summary.scheduleActive && " · действует расписание скорости"}
-            {summary && !summary.dhtEnabled && " · DHT выключен (приватный режим)"}
-          </p>
+          <p className="muted">Загрузки и раздачи на этом устройстве</p>
         </div>
-        <Sparkline data={speeds.current} />
-        <div className="head-actions">
-          <button className="btn" onClick={() => void pickFile()} title="Открыть .torrent (Ctrl+O)">
-            <Icon name="file" size={16} /> Открыть .torrent
-          </button>
-          <button
-            className="icon-btn"
-            title={compact ? "Подробный вид" : "Компактный вид"}
-            onClick={() => {
-              setCompact(!compact);
-              localStorage.setItem("vv.torrents.compact", compact ? "0" : "1");
-            }}
-          >
-            <Icon name={compact ? "cards" : "grid"} />
-          </button>
+        <div className="torrent-network" aria-label="Скорость передачи">
+          <div className="network-metric">
+            <span className="network-icon"><Icon name="down" size={20} /></span>
+            <span><small>Скачивание</small><b>{totalDown > 0 ? speed(totalDown) : "0 Б/с"}</b></span>
+          </div>
+          <div className="network-metric">
+            <span className="network-icon upload"><Icon name="up" size={20} /></span>
+            <span><small>Отдача</small><b>{totalUp > 0 ? speed(totalUp) : "0 Б/с"}</b></span>
+          </div>
+          <Sparkline data={speeds.current} />
         </div>
       </header>
 
-      <form
-        className="magnet-row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void openMagnet(magnet);
-        }}
-      >
-        <Icon name="magnet" size={18} />
-        <input
-          value={magnet}
-          onChange={(e) => setMagnet(e.target.value)}
-          placeholder="Вставьте magnet-ссылку и нажмите Enter (или Ctrl+V в любом месте панели)"
-          spellCheck={false}
-          aria-label="magnet-ссылка"
-        />
-        <button className="btn primary" disabled={!magnet.trim() || !!resolving}>
-          {resolving ? "Метаданные…" : "Добавить"}
+      <div className="torrent-add">
+        <form
+          className="magnet-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void openMagnet(magnet);
+          }}
+        >
+          <Icon name="magnet" size={20} />
+          <input
+            value={magnet}
+            onChange={(e) => setMagnet(e.target.value)}
+            placeholder="Вставьте magnet-ссылку"
+            spellCheck={false}
+            aria-label="Magnet-ссылка"
+          />
+          <button className="btn primary" disabled={!magnet.trim() || !!resolving}>
+            <Icon name="plus" size={18} /> {resolving ? "Поиск…" : "Добавить"}
+          </button>
+        </form>
+        <button className="btn tonal" onClick={() => void pickFile()} title="Открыть .torrent (Ctrl+O)">
+          <Icon name="file" size={18} /> Открыть .torrent
         </button>
-      </form>
+      </div>
+      {(summary?.scheduleActive || summary?.dhtEnabled === false) && (
+        <div className="torrent-flags">
+          {summary.scheduleActive && <span className="pill">Действует расписание скорости</span>}
+          {!summary.dhtEnabled && <span className="pill"><Icon name="shield" size={14} /> DHT выключен</span>}
+        </div>
+      )}
       {resolving && (
         <div className="banner">
           <span className="spinner" /> Получение метаданных из сети… Это может занять до 2 минут.
@@ -252,132 +257,180 @@ export function TorrentsPanel({
       )}
       {engineError && <div className="banner warn">{engineError}</div>}
 
-      <div className="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === "active"} className={tab === "active" ? "on" : ""} onClick={() => setTab("active")}>
-          Активные <i>{active.length}</i>
-        </button>
-        <button role="tab" aria-selected={tab === "done"} className={tab === "done" ? "on" : ""} onClick={() => setTab("done")}>
-          Завершённые <i>{done.length}</i>
-        </button>
-        <button role="tab" aria-selected={tab === "history"} className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>
-          История
+      <div className="torrent-toolbar">
+        <div className="tabs" role="tablist" aria-label="Списки торрентов"
+          onKeyDown={(e) => {
+            const current = TABS.findIndex((item) => item.id === tab);
+            let next: number;
+            switch (e.key) {
+              case "ArrowRight": next = (current + 1) % TABS.length; break;
+              case "ArrowLeft": next = (current + TABS.length - 1) % TABS.length; break;
+              case "Home": next = 0; break;
+              case "End": next = TABS.length - 1; break;
+              default: return;
+            }
+            e.preventDefault();
+            const id = TABS[next].id;
+            setTab(id);
+            document.getElementById(`torrent-tab-${id}`)?.focus();
+          }}
+        >
+          {TABS.map(({ id, label }) => (
+            <button key={id} id={`torrent-tab-${id}`} role="tab" aria-selected={tab === id}
+              aria-controls="torrent-tab-panel" tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>
+              {label}
+              {id !== "history" && <i>{id === "active" ? active.length : done.length}</i>}
+            </button>
+          ))}
+        </div>
+        <button
+          className="icon-btn view-toggle"
+          title="Компактный вид"
+          aria-label="Компактный вид"
+          aria-pressed={compact}
+          onClick={() => {
+            setCompact(!compact);
+            localStorage.setItem("vv.torrents.compact", compact ? "0" : "1");
+          }}
+        >
+          <Icon name={compact ? "grid" : "cards"} />
         </button>
       </div>
 
-      {tab !== "history" && shown.length === 0 && (
-        <div className="empty">
-          <Icon name="torrent" size={40} />
-          <p>{tab === "active" ? "Нет активных загрузок" : "Завершённых загрузок пока нет"}</p>
-          <p className="muted small">Вставьте magnet-ссылку, откройте или перетащите сюда файл .torrent.</p>
-          <p className="muted small">Обычный BitTorrent показывает ваш IP-адрес участникам раздачи — приложение не обеспечивает анонимность.</p>
-        </div>
-      )}
+      <section id="torrent-tab-panel" role="tabpanel" aria-labelledby={`torrent-tab-${tab}`}>
+        {tab !== "history" && shown.length === 0 && (
+          <div className="empty torrent-empty">
+            <span className="empty-icon"><Icon name={tab === "active" ? "torrent" : "check2"} size={28} /></span>
+            <h2>{tab === "active" ? "Нет активных загрузок" : "Завершённых загрузок пока нет"}</h2>
+            {tab === "active" && <p className="muted">Вставьте magnet-ссылку или перетащите сюда файл .torrent.</p>}
+          </div>
+        )}
 
-      {tab !== "history" && (
-        <div className={`cards ${compact ? "compact" : ""}`}>
-          {shown.map((t) => (
-            <article
-              key={t.id}
-              className={`card st-${t.status} ${selected === t.id ? "sel" : ""}`}
-              onClick={() => setSelected(t.id)}
-              onDoubleClick={() => setDetails(t.id)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setSelected(t.id);
-                setMenu({ id: t.id, x: e.clientX, y: e.clientY });
-              }}
-              tabIndex={0}
-            >
-              {!compact && <Ring value={t.progress} status={t.status} />}
-              <div className="card-main">
-                <div className="card-title">
-                  <span className="name" title={t.name}>
-                    {t.name}
-                  </span>
-                  <span className={`pill st-${t.status}`}>{STATUS_LABEL[t.status]}</span>
-                  {t.private && <span className="pill">приватный</span>}
+        {tab !== "history" && (
+          <div className={`cards ${compact ? "compact" : ""}`}>
+            {shown.map((t) => (
+              <article
+                key={t.id}
+                className={`card st-${t.status} ${selected === t.id ? "sel" : ""}`}
+                onClick={() => setSelected(t.id)}
+                onFocus={(e) => {
+                  if (e.target === e.currentTarget) setSelected(t.id);
+                }}
+                onDoubleClick={() => setDetails(t.id)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  menuTrigger.current = e.currentTarget;
+                  setSelected(t.id);
+                  setMenu({ id: t.id, x: e.clientX, y: e.clientY });
+                }}
+                tabIndex={0}
+              >
+                {!compact && <span className="torrent-file-icon"><Icon name="file" size={22} /></span>}
+                <div className="card-main">
+                  <div className="card-title">
+                    <button className="torrent-name" title={t.name} onClick={() => setDetails(t.id)}>{t.name}</button>
+                    <span className={`pill st-${t.status}`}>{STATUS_LABEL[t.status]}</span>
+                    {t.private && <span className="pill" title="Приватный торрент"><Icon name="shield" size={13} /><span className="private-label">Приватный</span></span>}
+                  </div>
+                  <div className="card-progress">
+                    <div className="bar" role="progressbar" aria-label={`Прогресс: ${t.name}`}
+                      aria-valuenow={Math.floor(t.progress * 100)}>
+                      <span style={{ width: `${(t.progress * 100).toFixed(2)}%` }} />
+                    </div>
+                    <strong>{Math.floor(t.progress * 100)}<small>%</small></strong>
+                  </div>
+                  <div className="meta">
+                    <span>{bytes(t.downloadedBytes)} из {bytes(t.totalBytes)}</span>
+                    {t.downloadBps > 0 && <span><Icon name="down" size={14} /> {speed(t.downloadBps)}</span>}
+                    {t.uploadBps > 0 && <span><Icon name="up" size={14} /> {speed(t.uploadBps)}</span>}
+                    {t.status === "downloading" && t.etaSecs != null && <span>Осталось {eta(t.etaSecs)}</span>}
+                  </div>
+                  {t.error && <div className="err small">{t.error}</div>}
                 </div>
-                <div className="bar" aria-label={`${Math.floor(t.progress * 100)}%`}>
-                  <span style={{ width: `${(t.progress * 100).toFixed(2)}%` }} />
-                </div>
-                <div className="meta">
-                  <span>
-                    {bytes(t.downloadedBytes)} / {bytes(t.totalBytes)}
-                  </span>
-                  <span>↓ {speed(t.downloadBps)}</span>
-                  <span>↑ {speed(t.uploadBps)}</span>
-                  {!compact && (
-                    <>
-                      <span>
-                        сиды {t.seeds} · пиры {t.peers}
-                      </span>
-                      <span>отдано {bytes(t.uploadedBytes)}</span>
-                      <span>рейтинг {t.ratio.toFixed(2)}</span>
-                    </>
+                <div className="card-actions">
+                  {t.status === "paused" || t.status === "completed" || t.status === "error" ? (
+                    <button className="icon-btn transfer-action" aria-label={t.finished ? "Раздавать" : "Продолжить"} title={t.finished ? "Раздавать" : "Продолжить"} onClick={(e) => (e.stopPropagation(), void act(() => api.resume(t.id)))}>
+                      <Icon name="resume" size={18} />
+                    </button>
+                  ) : (
+                    <button className="icon-btn transfer-action" aria-label="Пауза" title="Пауза" onClick={(e) => (e.stopPropagation(), void act(() => api.pause(t.id)))}>
+                      <Icon name="pause" size={18} />
+                    </button>
                   )}
-                  {t.status === "downloading" && <span>осталось {eta(t.etaSecs)}</span>}
+                  <button className="icon-btn folder-action" aria-label="Открыть папку" title="Открыть папку" onClick={(e) => (e.stopPropagation(), void act(() => api.openFolder(t.id)))}>
+                    <Icon name="folder" size={18} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    title="Действия торрента"
+                    aria-label="Действия торрента"
+                    aria-expanded={menu?.id === t.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      menuTrigger.current = e.currentTarget;
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setSelected(t.id);
+                      setMenu({ id: t.id, x: r.right - 224, y: r.top > window.innerHeight / 2 ? r.top - 4 : r.bottom + 4 });
+                    }}
+                  >
+                    <Icon name="more" size={18} />
+                  </button>
                 </div>
-                {t.error && <div className="err small">{t.error}</div>}
-              </div>
-              <div className="card-actions">
-                {t.status === "paused" || t.status === "completed" || t.status === "error" ? (
-                  <button className="icon-btn" title={t.finished ? "Раздавать" : "Продолжить"} onClick={(e) => (e.stopPropagation(), void act(() => api.resume(t.id)))}>
-                    <Icon name="resume" size={18} />
-                  </button>
-                ) : (
-                  <button className="icon-btn" title="Пауза" onClick={(e) => (e.stopPropagation(), void act(() => api.pause(t.id)))}>
-                    <Icon name="pause" size={18} />
-                  </button>
-                )}
-                <button className="icon-btn" title="Открыть папку" onClick={(e) => (e.stopPropagation(), void act(() => api.openFolder(t.id)))}>
-                  <Icon name="folder" size={18} />
-                </button>
-                <button
-                  className="icon-btn"
-                  title="Ещё"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                    setSelected(t.id);
-                    setMenu({ id: t.id, x: r.left - 180, y: r.bottom });
-                  }}
-                >
-                  <Icon name="more" size={18} />
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
+              </article>
+            ))}
+          </div>
+        )}
 
-      {tab === "history" && (
-        <div className="history">
-          {history.length === 0 && <p className="muted">История пуста.</p>}
-          {history.map((h) => (
-            <div key={`${h.infoHash}-${h.addedAt}`} className="hist-row">
-              <span className="name" title={h.folder}>
-                {h.name}
-              </span>
-              <span className="muted small">{bytes(h.totalBytes)}</span>
-              <span className="muted small">добавлен {date(h.addedAt)}</span>
-              <span className="muted small">{h.completedAt ? `готов ${date(h.completedAt)}` : "не завершён"}</span>
-              <span className="muted small">{h.removedAt ? "удалён из списка" : "в списке"}</span>
-            </div>
-          ))}
-          {history.length > 0 && (
-            <button className="btn" onClick={() => void api.clearHistory().then(() => api.history().then(setHistory))}>
-              Очистить историю удалённых
-            </button>
-          )}
-        </div>
-      )}
+        {tab === "history" && (
+          <div className="history">
+            {history.length === 0 && <p className="muted">История пуста.</p>}
+            {history.map((h) => (
+              <div key={`${h.infoHash}-${h.addedAt}`} className="hist-row">
+                <span className="name" title={h.folder}>
+                  {h.name}
+                </span>
+                <span className="muted small">{bytes(h.totalBytes)}</span>
+                <span className="muted small">добавлен {date(h.addedAt)}</span>
+                <span className="muted small">{h.completedAt ? `готов ${date(h.completedAt)}` : "не завершён"}</span>
+                <span className="muted small">{h.removedAt ? "удалён из списка" : "в списке"}</span>
+              </div>
+            ))}
+            {history.length > 0 && (
+              <button className="btn" onClick={() => void api.clearHistory().then(() => api.history().then(setHistory))}>
+                Очистить историю удалённых
+              </button>
+            )}
+          </div>
+        )}
+
+      </section>
+
+      <p className="torrent-note"><Icon name="shield" size={15} /> Участники раздачи видят ваш IP-адрес.</p>
 
       {menu &&
         (() => {
           const t = list.find((x) => x.id === menu.id);
           if (!t) return null;
           return (
-            <div className="ctx" style={{ left: Math.max(8, menu.x), top: menu.y }} onClick={(e) => e.stopPropagation()} role="menu">
+            <div
+              className="ctx"
+              ref={menuRef}
+              style={{
+                left: Math.max(8, Math.min(menu.x, window.innerWidth - 232)),
+                ...(menu.y > window.innerHeight / 2
+                  ? { bottom: Math.max(8, window.innerHeight - menu.y), maxHeight: Math.max(40, menu.y - 8) }
+                  : { top: Math.max(8, menu.y), maxHeight: window.innerHeight - menu.y - 8 }),
+              }}
+              onClick={(e) => e.stopPropagation()}
+              role="group"
+              aria-label="Действия торрента"
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                e.stopPropagation();
+                setMenu(null);
+                menuTrigger.current?.focus();
+              }}
+            >
               <button onClick={() => (setMenu(null), setDetails(t.id))}>Подробности и файлы</button>
               <button onClick={() => (setMenu(null), void act(() => api.openFolder(t.id)))}>Открыть папку</button>
               <button onClick={() => (setMenu(null), void act(() => api.recheck(t.id)))}>Проверить файлы</button>
@@ -403,7 +456,7 @@ export function TorrentsPanel({
         })()}
 
       {preview && <AddDialog preview={preview} onClose={() => setPreview(null)} onAdded={() => (setPreview(null), setTab("active"), refresh())} />}
-      {details != null && <DetailsDrawer id={details} onClose={() => setDetails(null)} />}
+      {details != null && <DetailsDrawer key={details} id={details} onClose={() => setDetails(null)} />}
       {confirm && (
         <Confirm
           title={confirm.files ? "Удалить торрент и файлы?" : "Удалить торрент из списка?"}

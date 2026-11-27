@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -46,6 +46,8 @@ jobs:
   windows:
     name: Windows x64 installer
     runs-on: windows-latest
+    env:
+      REQUIRE_UPDATER_SIGNATURE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,6 +59,15 @@ jobs:
         with:
           key: windows-release
       - run: npm ci
+      - name: Fetch verified sing-box
+        run: node scripts/fetch-sing-box.mjs
+      - name: VPN core and sing-box configuration smoke tests
+        run: cargo test --locked -p vvvion-vpn
+      - name: Inspect sing-box Authenticode
+        shell: pwsh
+        run: |
+          $status = Get-AuthenticodeSignature src-tauri/binaries/sing-box-x86_64-pc-windows-msvc.exe
+          Write-Host "sing-box Authenticode: $($status.Status)"
       - name: Torrent engine tests on Windows (real local download, restart, delete)
         run: cargo test --release -p vvvion-torrent
       - name: Desktop shell unit tests on Windows
@@ -71,8 +82,10 @@ jobs:
             Write-Host "Updater signing key present: building signed updater artifacts"
             '{"bundle":{"createUpdaterArtifacts":true}}' | Set-Content -Encoding utf8 updater.conf.json
             npx tauri build --config updater.conf.json
+          } elseif ($env:REQUIRE_UPDATER_SIGNATURE -eq "true") {
+            throw "Updater signing key is required for builds from this repository"
           } else {
-            Write-Host "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: installers are built without updater signatures"
+            Write-Host "::warning::Fork installers are built without updater signatures"
             npx tauri build
           }
       - name: Collect installers + SHA256SUMS
@@ -82,16 +95,28 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           Get-ChildItem target/release/bundle/nsis/*.exe, target/release/bundle/msi/*.msi | Copy-Item -Destination $out
           Get-ChildItem target/release/bundle/nsis/*.sig, target/release/bundle/msi/*.sig -ErrorAction SilentlyContinue | Copy-Item -Destination $out
-          $lines = Get-ChildItem $out -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object {
-            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          $exe = @(Get-ChildItem "$out/*.exe")
+          $msi = @(Get-ChildItem "$out/*.msi")
+          if ($exe.Count -ne 1 -or $msi.Count -ne 1) {
+            throw "Expected one NSIS installer and one MSI"
           }
-          $lines | Set-Content -Encoding ascii "$out/SHA256SUMS"
+          $installers = @($exe[0], $msi[0])
+          foreach ($installer in $installers) {
+            if ($installer.Length -eq 0) { throw "Empty installer: $($installer.Name)" }
+            if ($env:REQUIRE_UPDATER_SIGNATURE -eq "true") {
+              $signature = Get-Item "$($installer.FullName).sig" -ErrorAction Stop
+              if ($signature.Length -eq 0) { throw "Empty signature: $($signature.Name)" }
+            }
+          }
+          $installers | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii "$out/SHA256SUMS"
           Get-Content "$out/SHA256SUMS"
-          $exe = Get-ChildItem "$out/*.exe" | Select-Object -First 1
-          $sig = Get-ChildItem "$out/*.exe.sig" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($sig -and "${{ github.ref_type }}" -eq "tag") {
+          $exe = $exe[0]
+          $sig = Get-Item "$($exe.FullName).sig" -ErrorAction SilentlyContinue
+          if ($sig -and $env:GITHUB_REF_TYPE -eq "tag") {
             $ver = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
-            $url = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/" + [uri]::EscapeDataString($exe.Name)
+            $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/" + [uri]::EscapeDataString($exe.Name)
             $manifest = @{
               version = $ver
               notes = "VVVion Space Desktop $ver"
@@ -111,6 +136,8 @@ jobs:
     name: Pre-release (tags only)
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [checks, windows]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

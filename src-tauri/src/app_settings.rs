@@ -22,7 +22,7 @@ pub struct AppSettings {
     /// the window is not focused. Off by default: WebView2 already reacts to media
     /// keys through the system media overlay, and two handlers would double-toggle.
     pub global_media_keys: bool,
-    /// Check GitHub releases for updates on start.
+    /// Check vvvion.space for updates and install them automatically.
     pub check_updates: bool,
     /// Folder for files downloaded from the site (Диск, attachments, music…).
     pub downloads_dir: PathBuf,
@@ -61,9 +61,7 @@ impl AppSettings {
         if !matches!(self.theme.as_str(), "system" | "dark" | "light") {
             self.theme = "system".into();
         }
-        if crate::nav::safe_site_path(&self.last_path).is_none() {
-            self.last_path = "/".into();
-        }
+        self.last_path = crate::nav::safe_site_path(&self.last_path).unwrap_or_else(|| "/".into());
         self
     }
 

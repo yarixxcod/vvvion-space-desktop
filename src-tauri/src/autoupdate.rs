@@ -4,8 +4,8 @@
 //! * download in the background — the updater plugin verifies the minisign signature
 //!   against the public key in tauri.conf.json, an unsigned/forged build is rejected;
 //! * install (NSIS, passive: small progress window, no questions) as soon as the app is
-//!   idle: window hidden in the tray or minimized, and no music playing — or right away
-//!   when the user presses "Перезапустить" or quits from the tray; the app restarts itself.
+//!   idle: hidden or minimized, with no music or active downloads. The user can
+//!   also install explicitly. The app restarts after installation.
 //!
 //! Until the site serves the endpoint (404 / network error) the check simply does nothing.
 
@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
+use tokio::sync::Mutex as AsyncMutex;
+use vvvion_torrent::model::TorrentStatus;
 
 const FIRST_CHECK: Duration = Duration::from_secs(30);
 const EVERY: Duration = Duration::from_secs(4 * 60 * 60);
@@ -25,7 +27,7 @@ const IDLE_POLL: Duration = Duration::from_secs(60);
 pub struct Pending {
     ready: Mutex<Option<(Update, Vec<u8>)>>,
     busy: AtomicBool,
-    installing: AtomicBool,
+    installing: AsyncMutex<()>,
 }
 
 #[derive(Serialize, Clone)]
@@ -45,23 +47,40 @@ pub fn has_ready(app: &AppHandle) -> bool {
     app.state::<Pending>().ready.lock().is_some()
 }
 
+pub fn automatic_enabled(app: &AppHandle) -> bool {
+    app.state::<AppState>().settings.lock().check_updates
+}
+
+pub async fn wait_for_install(app: &AppHandle) {
+    let pending = app.state::<Pending>();
+    let _guard = pending.installing.lock().await;
+}
+
 /// Background loop. Started once from setup (release builds only).
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK).await;
+        let mut next_check = tokio::time::Instant::now();
         loop {
-            let enabled = app.state::<AppState>().settings.lock().check_updates;
-            if enabled && !has_ready(&app) {
-                match check_and_download(&app).await {
-                    Ok(true) => {
-                        wait_idle_then_install(&app).await;
+            if automatic_enabled(&app) {
+                if has_ready(&app) {
+                    if idle(&app) {
+                        // Let a quick restore of the window cancel automatic installation.
+                        tokio::time::sleep(Duration::from_secs(20)).await;
+                        if let Err(e) = install(&app, true).await {
+                            tracing::warn!("auto install failed: {e:#}");
+                            tokio::time::sleep(EVERY).await;
+                        }
                     }
-                    Ok(false) => {}
-                    Err(e) => tracing::info!("update check skipped: {e:#}"),
+                } else if tokio::time::Instant::now() >= next_check {
+                    next_check = tokio::time::Instant::now() + EVERY;
+                    if let Err(e) = check_and_download(&app).await {
+                        tracing::info!("update check skipped: {e:#}");
+                    }
                 }
             }
-            tokio::time::sleep(EVERY).await;
+            tokio::time::sleep(IDLE_POLL).await;
         }
     });
 }
@@ -72,7 +91,7 @@ pub async fn check_and_download(app: &AppHandle) -> anyhow::Result<bool> {
     if pending.ready.lock().is_some() {
         return Ok(true);
     }
-    if pending.busy.swap(true, Ordering::SeqCst) {
+    if pending.installing.try_lock().is_err() || pending.busy.swap(true, Ordering::SeqCst) {
         return Ok(false);
     }
     let res = async {
@@ -88,7 +107,7 @@ pub async fn check_and_download(app: &AppHandle) -> anyhow::Result<bool> {
         notify(
             app,
             &format!("Обновление VVVion Space {}", info.version),
-            "Скачано и проверено. Установится само, когда приложение будет свёрнуто, или нажмите «Перезапустить».",
+            "Скачано и проверено. Для установки нажмите «Перезапустить» в приложении.",
         );
         anyhow::Ok(true)
     }
@@ -99,48 +118,44 @@ pub async fn check_and_download(app: &AppHandle) -> anyhow::Result<bool> {
 
 fn idle(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
-    if state.media.lock().playing {
-        return false;
-    }
-    match app.get_window("main") {
-        Some(w) => !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false),
-        None => true,
-    }
-}
-
-async fn wait_idle_then_install(app: &AppHandle) {
-    loop {
-        if !has_ready(app) {
-            return;
-        }
-        if idle(app) {
-            // give a short grace period so a quick restore of the window cancels it
-            tokio::time::sleep(Duration::from_secs(20)).await;
-            if idle(app) {
-                if let Err(e) = install_now(app).await {
-                    tracing::warn!("auto install failed: {e:#}");
-                }
-                return;
-            }
-        }
-        tokio::time::sleep(IDLE_POLL).await;
-    }
+    let hidden = app.get_window("main").is_none_or(|w| {
+        !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false)
+    });
+    hidden
+        && !state.media.lock().playing
+        && !state.downloads.has_active()
+        && state.engine.get().is_none_or(|engine| {
+            !engine.list().iter().any(|torrent| {
+                matches!(
+                    torrent.status,
+                    TorrentStatus::Metadata | TorrentStatus::Checking | TorrentStatus::Downloading
+                )
+            })
+        })
 }
 
 /// Saves torrents, stops the engine, runs the installer (the process exits and the
 /// installer restarts the app). Returns only on failure.
 pub async fn install_now(app: &AppHandle) -> anyhow::Result<()> {
+    install(app, false).await
+}
+
+async fn install(app: &AppHandle, automatic: bool) -> anyhow::Result<()> {
     let pending = app.state::<Pending>();
-    if pending.installing.swap(true, Ordering::SeqCst) {
+    let _install = pending.installing.lock().await;
+    if automatic && (!automatic_enabled(app) || !idle(app)) {
         return Ok(());
     }
     let taken = pending.ready.lock().take();
     let Some((update, bytes)) = taken else {
-        pending.installing.store(false, Ordering::SeqCst);
+        if automatic {
+            return Ok(());
+        }
         anyhow::bail!("обновление ещё не скачано");
     };
     let state = app.state::<AppState>();
     state.save_settings();
+    crate::vpn::commands::shutdown(app).await;
     if let Some(engine) = state.engine.get() {
         let _ = tokio::time::timeout(Duration::from_secs(6), engine.shutdown()).await;
     }
@@ -151,7 +166,6 @@ pub async fn install_now(app: &AppHandle) -> anyhow::Result<()> {
         }
         Err(e) => {
             *pending.ready.lock() = Some((update, bytes));
-            pending.installing.store(false, Ordering::SeqCst);
             Err(e.into())
         }
     }
