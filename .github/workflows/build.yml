@@ -59,6 +59,15 @@ jobs:
         with:
           key: windows-release
       - run: npm ci
+      - name: Fetch verified sing-box
+        run: node scripts/fetch-sing-box.mjs
+      - name: VPN core and sing-box configuration smoke tests
+        run: cargo test --locked -p vvvion-vpn
+      - name: Inspect sing-box Authenticode
+        shell: pwsh
+        run: |
+          $status = Get-AuthenticodeSignature src-tauri/binaries/sing-box-x86_64-pc-windows-msvc.exe
+          Write-Host "sing-box Authenticode: $($status.Status)"
       - name: Torrent engine tests on Windows (real local download, restart, delete)
         run: cargo test --release -p vvvion-torrent
       - name: Desktop shell unit tests on Windows

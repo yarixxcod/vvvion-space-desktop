@@ -14,6 +14,7 @@ mod chrome;
 mod commands;
 mod downloads;
 mod nav;
+mod vpn;
 mod winstate;
 #[cfg(windows)]
 mod windows_webview;
@@ -54,6 +55,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub settings: Mutex<AppSettings>,
     pub engine: tokio::sync::OnceCell<Arc<Engine>>,
+    pub vpn: tokio::sync::OnceCell<tokio::sync::Mutex<vpn::Service>>,
+    pub vpn_import: Mutex<Option<(String, Option<String>)>>,
     pub engine_error: Mutex<Option<String>>,
     pub downloads: Downloads,
     pub pending: Mutex<Vec<OpenRequest>>,
@@ -158,6 +161,12 @@ pub fn handle_open(app: &AppHandle, req: OpenRequest) {
             set_mode(app, "native");
             let _ = app.emit_to("shell", "open-torrent-file", p);
         }
+        OpenRequest::VpnImport(import) => {
+            *state.vpn_import.lock() = Some((import.url, import.name));
+            set_mode(app, "native");
+            let _ = app.emit_to("shell", "show-panel", "vpn");
+            let _ = app.emit_to("shell", "vpn-import", ());
+        }
         OpenRequest::SitePath(p) => {
             commands::navigate_site(app, &p);
         }
@@ -174,17 +183,23 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let play = MenuItem::with_id(app, "media-toggle", "Пауза / воспроизведение", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "media-next", "Следующий трек", true, None::<&str>)?;
     let prev = MenuItem::with_id(app, "media-prev", "Предыдущий трек", true, None::<&str>)?;
+    let vpn_item = MenuItem::with_id(app, "vpn", "VVVion VPN", true, None::<&str>)?;
     let full = MenuItem::with_id(app, "fullscreen", "Во весь экран (F11)", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &torrents, &full, &sep, &play, &next, &prev, &sep2, &quit_item])?;
+    let menu = Menu::with_items(app, &[&open, &torrents, &vpn_item, &full, &sep, &play, &next, &prev, &sep2, &quit_item])?;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("VVVion Space")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, ev| match ev.id().as_ref() {
             "open" => show_main(app),
+            "vpn" => {
+                show_main(app);
+                set_mode(app, "native");
+                let _ = app.emit_to("shell", "show-panel", "vpn");
+            }
             "torrents" => {
                 show_main(app);
                 set_mode(app, "native");
@@ -222,6 +237,7 @@ pub fn quit(app: &AppHandle) {
     chrome::track(app, true);
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
+        vpn::commands::shutdown(&app2).await;
         if autoupdate::automatic_enabled(&app2) && autoupdate::has_ready(&app2) {
             // quitting is a good moment to apply a downloaded update (it restarts the app)
             if let Err(e) = autoupdate::install_now(&app2).await {
@@ -403,6 +419,18 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::site_bridge,
             commands::shell_ready,
+            vpn::commands::vpn_list,
+            vpn::commands::vpn_preview,
+            vpn::commands::vpn_import,
+            vpn::commands::vpn_refresh,
+            vpn::commands::vpn_remove,
+            vpn::commands::vpn_rename,
+            vpn::commands::vpn_connect,
+            vpn::commands::vpn_disconnect,
+            vpn::commands::vpn_select,
+            vpn::commands::vpn_snapshot,
+            vpn::commands::vpn_check_latency,
+            vpn::commands::vpn_close_connection,
             commands::app_info,
             commands::app_settings_get,
             commands::app_settings_set,
@@ -463,10 +491,15 @@ pub fn run() {
             let media_keys = settings.global_media_keys;
             app.manage(autoupdate::Pending::default());
             app.manage(chrome::Chrome::default());
+            if vpn::recover(&data_dir).is_err() {
+                tracing::warn!("Could not restore VPN system proxy");
+            }
             app.manage(AppState {
                 data_dir,
                 settings: Mutex::new(settings),
                 engine: tokio::sync::OnceCell::new(),
+                vpn: tokio::sync::OnceCell::new(),
+                vpn_import: Mutex::new(None),
                 engine_error: Mutex::new(None),
                 downloads: Downloads::default(),
                 pending: Mutex::new(opens),
@@ -526,6 +559,7 @@ pub fn run() {
 
             build_tray(&handle)?;
             start_engine(&handle);
+            vpn::commands::watch(&handle);
 
             #[cfg(windows)]
             if magnet_handler {

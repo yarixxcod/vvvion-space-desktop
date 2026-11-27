@@ -21,7 +21,7 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     format!("{e:#}")
 }
 
-fn shell_only(w: &Webview) -> CmdResult<()> {
+pub(crate) fn shell_only(w: &Webview) -> CmdResult<()> {
     if w.label() != "shell" {
         return Err("forbidden".into());
     }
@@ -37,7 +37,7 @@ fn engine(state: &AppState) -> CmdResult<Arc<Engine>> {
 
 // ------------------------------------------------------------------ site bridge
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SiteAction {
     Shortcut { key: String },
@@ -56,6 +56,7 @@ pub enum SiteAction {
     },
     /// The site hands a magnet link to VVVion Torrents (opens the preview dialog only).
     Magnet { uri: String },
+    VpnImport { url: String, name: Option<String> },
 }
 
 /// At most 6 site notifications per 30 seconds: a page bug cannot spam the desktop.
@@ -95,7 +96,7 @@ pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -
     let state = app.state::<AppState>();
     match action {
         SiteAction::Shortcut { key } => {
-            const KEYS: &[&str] = &["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9", "Ctrl+Shift+T", "Ctrl+Shift+D", "Ctrl+,"];
+            const KEYS: &[&str] = &["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9", "Ctrl+Shift+T", "Ctrl+Shift+V", "Ctrl+Shift+D", "Ctrl+,"];
             if KEYS.contains(&key.as_str()) {
                 let _ = app.emit_to("shell", "shortcut", key);
             } else if key == "F11" {
@@ -162,6 +163,13 @@ pub async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAction) -
                 return Err("слишком много уведомлений".into());
             }
             crate::notify(&app, &title, &clip(body.trim(), 180));
+        }
+        SiteAction::VpnImport { url, name } => {
+            let import = nav::VpnImport::new(url, name).ok_or("Некорректная ссылка подписки VVVion")?;
+            if !nav::vpn_import_allowed() {
+                return Err("Слишком много запросов импорта".into());
+            }
+            handle_open(&app, OpenRequest::VpnImport(import));
         }
         SiteAction::Magnet { uri } => {
             if !valid_magnet(&uri) {

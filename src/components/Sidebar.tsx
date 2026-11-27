@@ -1,7 +1,7 @@
 import { api, type MediaState } from "../api";
 import { Icon, Logo } from "./Icon";
 
-export type Panel = "site" | "torrents" | "downloads" | "settings";
+export type Panel = "site" | "vpn" | "torrents" | "downloads" | "settings";
 
 // Sections that already exist on vvvion.space (see src/lib/app-nav.ts in the site repo).
 export const SITE_SECTIONS = [
@@ -32,9 +32,10 @@ export function Sidebar(props: {
   media: MediaState | null;
   activeTorrents: number;
   onSite: (path: string) => void;
+  vpnConnected: boolean;
   onPanel: (p: Panel) => void;
 }) {
-  const { panel, sitePath, compact, online, media, activeTorrents, onSite, onPanel } = props;
+  const { panel, sitePath, compact, online, media, activeTorrents, vpnConnected, onSite, onPanel } = props;
   const current = activeSection(sitePath);
   return (
     <nav className="sidebar" aria-label="Навигация">
@@ -64,6 +65,10 @@ export function Sidebar(props: {
             {activeTorrents > 0 && <span className="badge" aria-hidden="true">{activeTorrents > 99 ? "99+" : activeTorrents}</span>}
           </span>
           {!compact && <span>Торренты</span>}
+        </button>
+        <button className={`nav-item ${panel === "vpn" ? "active" : ""}`} title="VVVion VPN (Ctrl+Shift+V)" aria-label={vpnConnected ? "VPN подключён" : "VPN"} aria-current={panel === "vpn" ? "page" : undefined} onClick={() => onPanel("vpn")}>
+          <span className="nav-indicator"><Icon name="shield" />{vpnConnected && <span className="vpn-sidebar-dot" />}</span>
+          <span>VPN</span>
         </button>
         <button className={`nav-item ${panel === "downloads" ? "active" : ""}`} title="Загрузки (Ctrl+J)" aria-label="Загрузки" aria-current={panel === "downloads" ? "page" : undefined} onClick={() => onPanel("downloads")}>
           <span className="nav-indicator"><Icon name="downloads" /></span>

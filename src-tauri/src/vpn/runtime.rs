@@ -1,0 +1,249 @@
+use super::{platform, Failure, Result};
+use reqwest::{Client, Method};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+pub struct Session {
+    child: Child,
+    #[cfg(windows)]
+    _job: std::os::windows::io::OwnedHandle,
+    proxy_backup: Option<PathBuf>,
+    pub client: Client,
+    pub endpoint: String,
+    secret: String,
+    pub running_since: Instant,
+    previous: Option<(Instant, u64, u64)>,
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    exe_sha256: String,
+}
+
+#[derive(Serialize, Default)]
+pub struct Traffic {
+    pub upload: u64,
+    pub download: u64,
+    pub up: u64,
+    pub down: u64,
+}
+
+fn verified_binary() -> Result<PathBuf> {
+    let executable =
+        std::env::current_exe().map_err(|_| Failure("Не найден каталог приложения"))?;
+    let binary = executable.with_file_name("sing-box.exe");
+    let manifest: Manifest = serde_json::from_str(include_str!("../../sidecar/sing-box.lock.json"))
+        .map_err(|_| Failure("Повреждён манифест VPN"))?;
+    let mut file =
+        std::fs::File::open(&binary).map_err(|_| Failure("Ядро VPN отсутствует в установке"))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 32 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|_| Failure("Не удалось прочитать ядро VPN"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    if hex::encode(hasher.finalize()) != manifest.exe_sha256 {
+        return Err(Failure(
+            "SHA-256 ядра VPN не совпадает. Переустановите приложение.",
+        ));
+    }
+    Ok(binary)
+}
+
+fn launch(binary: &Path, action: &str) -> Result<Child> {
+    let mut cmd = Command::new(binary);
+    cmd.args([action, "-c", "stdin", "--disable-color"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(parent) = binary.parent() {
+        cmd.current_dir(parent);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd.spawn()
+        .map_err(|_| Failure("Не удалось запустить ядро VPN"))
+}
+
+fn send_config(child: &mut Child, bytes: &[u8]) -> Result<()> {
+    child
+        .stdin
+        .take()
+        .ok_or(Failure("Конфигурация VPN недоступна"))?
+        .write_all(bytes)
+        .map_err(|_| Failure("Не удалось передать конфигурацию ядру VPN"))
+}
+
+async fn validate(binary: &Path, config: &[u8]) -> Result<()> {
+    let mut child = launch(binary, "check")?;
+    let sent = send_config(&mut child, config);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    if sent.is_ok() {
+        while Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(code)) if code.success() => return Ok(()),
+                Ok(Some(_)) => {
+                    return Err(Failure(
+                        "Ядро VPN отклонило конфигурацию. Проверьте параметры узлов.",
+                    ))
+                }
+                Ok(None) => tokio::time::sleep(Duration::from_millis(50)).await,
+                Err(_) => break,
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(Failure("Проверка конфигурации VPN не завершилась"))
+}
+
+pub fn direct_client(seconds: u64) -> Result<Client> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(seconds))
+        .build()
+        .map_err(|_| Failure("Не удалось создать сетевой клиент VPN"))
+}
+
+impl Session {
+    pub async fn start(
+        profiles: &[vvvion_vpn::Profile],
+        backup: Option<&Path>,
+        selected: &str,
+    ) -> Result<Self> {
+        if !cfg!(windows) {
+            return Err(Failure("Подключение VPN доступно в Windows"));
+        }
+        let binary = verified_binary()?;
+        let mixed = TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|_| Failure("Нет локального порта для прокси"))?;
+        let controller = TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|_| Failure("Нет локального порта для управления VPN"))?;
+        let port = |listener: &TcpListener| {
+            listener
+                .local_addr()
+                .map(|address| address.port())
+                .map_err(|_| Failure("Не удалось получить локальный порт"))
+        };
+        let proxy_port = port(&mixed)?;
+        let controller_port = port(&controller)?;
+        let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let config = vvvion_vpn::config(profiles, proxy_port, controller_port, &secret, selected)
+            .map_err(Failure)?;
+        let bytes = serde_json::to_vec(&config)
+            .map_err(|_| Failure("Не удалось создать конфигурацию VPN"))?;
+        validate(&binary, &bytes).await?;
+        let client = direct_client(8)?;
+        drop((mixed, controller));
+        let mut child = launch(&binary, "run")?;
+        #[cfg(windows)]
+        let job = match platform::job(&child) {
+            Ok(job) => job,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Failure(
+                    "Не удалось привязать ядро VPN к процессу приложения",
+                ));
+            }
+        };
+        let session = Self {
+            child,
+            #[cfg(windows)]
+            _job: job,
+            proxy_backup: backup.map(Path::to_owned),
+            client,
+            endpoint: format!("http://127.0.0.1:{controller_port}"),
+            secret,
+            running_since: Instant::now(),
+            previous: None,
+        };
+        let mut session = session;
+        send_config(&mut session.child, &bytes)?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if !session.alive() {
+                return Err(Failure("Ядро VPN завершилось при запуске"));
+            }
+            if session
+                .request(Method::GET, "version")
+                .timeout(Duration::from_millis(300))
+                .send()
+                .await
+                .is_ok_and(|response| response.status().is_success())
+            {
+                if let Some(path) = backup {
+                    platform::apply_proxy(path, proxy_port)
+                        .map_err(|_| Failure("Не удалось включить системный прокси Windows"))?;
+                }
+                session.running_since = Instant::now();
+                return Ok(session);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(Failure("Ядро VPN не ответило при запуске"))
+    }
+
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    pub fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        self.client
+            .request(method, format!("{}/{path}", self.endpoint))
+            .bearer_auth(&self.secret)
+    }
+
+    pub fn stop(&mut self) -> Result<()> {
+        if self.alive() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        if let Some(path) = self.proxy_backup.take() {
+            platform::restore_proxy(&path)
+                .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))?;
+        }
+        Ok(())
+    }
+
+    pub fn traffic(&mut self, data: &Value) -> Traffic {
+        let upload = data["uploadTotal"].as_u64().unwrap_or(0);
+        let download = data["downloadTotal"].as_u64().unwrap_or(0);
+        let now = Instant::now();
+        let mut traffic = Traffic {
+            upload,
+            download,
+            ..Traffic::default()
+        };
+        if let Some((time, previous_up, previous_down)) =
+            self.previous.replace((now, upload, download))
+        {
+            let seconds = now.duration_since(time).as_secs_f64().max(0.1);
+            traffic.up = (upload.saturating_sub(previous_up) as f64 / seconds) as u64;
+            traffic.down = (download.saturating_sub(previous_down) as f64 / seconds) as u64;
+        }
+        traffic
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}

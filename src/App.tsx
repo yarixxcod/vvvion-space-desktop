@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, on, type AppSettings, type EngineSummary, type MediaState, type WindowInfo, type TorrentPreview } from "./api";
+import { api, on, type AppSettings, type EngineSummary, type MediaState, type WindowInfo, type TorrentPreview, type VpnStatus } from "./api";
 import { Sidebar, SITE_SECTIONS, type Panel } from "./components/Sidebar";
 import { TorrentsPanel } from "./components/Torrents";
 import { DownloadsPanel } from "./components/Downloads";
+import { VpnPanel } from "./components/Vpn";
 import { SettingsPanel } from "./components/Settings";
 import { Toasts, toast } from "./components/Toasts";
 
@@ -12,6 +13,9 @@ function applyTheme(theme: AppSettings["theme"] | undefined) {
 }
 
 export function App() {
+  const [vpnConnected, setVpnConnected] = useState(false);
+  const [vpnImport, setVpnImport] = useState(0);
+  const onVpnStatus = useCallback((status: VpnStatus) => setVpnConnected(status.connected), []);
   const [panel, setPanel] = useState<Panel>("site");
   const [sitePath, setSitePath] = useState("/");
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -52,6 +56,11 @@ export function App() {
         if (m === "site") setPanel("site");
       }),
       on<string>("show-panel", (p) => setPanel(p as Panel)),
+      on<VpnStatus>("vpn-state", onVpnStatus),
+      on<void>("vpn-import", () => {
+        setPanel("vpn");
+        setVpnImport((n) => n + 1);
+      }),
       on<string>("site-path", (p) => setSitePath(p)),
       on<MediaState>("media-state", setMedia),
       on<string>("open-magnet", (magnet) => {
@@ -124,6 +133,7 @@ export function App() {
         return;
       }
       if (key === "Ctrl+Shift+T" || key === "Ctrl+T") show("torrents");
+      else if (key === "Ctrl+Shift+V") show("vpn");
       else if (key === "Ctrl+Shift+D" || key === "Ctrl+J") show("downloads");
       else if (key === "Ctrl+,") show("settings");
     },
@@ -151,6 +161,7 @@ export function App() {
       let key: string | null = null;
       if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey) key = `Ctrl+${e.code.slice(5)}`;
       else if (e.code === "KeyT") key = e.shiftKey ? "Ctrl+Shift+T" : "Ctrl+T";
+      else if (e.code === "KeyV" && e.shiftKey) key = "Ctrl+Shift+V";
       else if (e.code === "KeyD" && e.shiftKey) key = "Ctrl+Shift+D";
       else if (e.code === "KeyJ") key = "Ctrl+J";
       else if (e.code === "Comma") key = "Ctrl+,";
@@ -181,6 +192,7 @@ export function App() {
         activeTorrents={summary ? summary.downloading : 0}
         onSite={goSite}
         onPanel={show}
+        vpnConnected={vpnConnected}
       />
       {panel !== "site" && (
         <main className="panel" key={panel}>
@@ -190,6 +202,7 @@ export function App() {
             </div>
           )}
           {panel === "torrents" && <TorrentsPanel incoming={incoming} onIncomingHandled={consumeIncoming} summary={summary} />}
+          {panel === "vpn" && <VpnPanel incoming={vpnImport} onIncomingHandled={() => setVpnImport(0)} onStatus={onVpnStatus} />}
           {panel === "downloads" && <DownloadsPanel />}
           {panel === "settings" && <SettingsPanel appSettings={settings} onAppSettings={(s) => (setSettings(s), applyTheme(s.theme))} />}
         </main>

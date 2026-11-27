@@ -16,7 +16,7 @@
 
   // Public, versioned API for the site (see docs/SITE-BRIDGE-RU.md). Every method is
   // fire-and-forget and returns a Promise<boolean> (true = accepted by the app).
-  var FEATURES = ["notify", "torrent", "media", "downloads", "shortcuts"];
+  var FEATURES = ["notify", "torrent", "media", "downloads", "shortcuts", "vpn"];
   function call(action) {
     try {
       var ipc = window.__TAURI_INTERNALS__;
@@ -39,6 +39,10 @@
           if (!p || typeof p.title !== "string") return Promise.resolve(false);
           return call({ type: "notify", id: str(p.id, 80), title: str(p.title, 80), body: str(p.body, 180), onlyWhenBackground: p.onlyWhenBackground !== false });
         },
+        importVpn: function (url, name) {
+          if (typeof url !== "string" || url.length > 200) return Promise.resolve(false);
+          return call({ type: "vpnImport", url: url, name: str(name, 100) });
+        },
         openTorrent: function (uri) {
           if (typeof uri !== "string" || !/^magnet:\?xt=urn:btih:/i.test(uri)) return Promise.resolve(false);
           return call({ type: "magnet", uri: uri.slice(0, 8192) });
@@ -60,6 +64,7 @@
       var key = null;
       if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) key = "Ctrl+" + e.code.slice(5);
       else if (e.shiftKey && e.code === "KeyT") key = "Ctrl+Shift+T";
+      else if (e.shiftKey && e.code === "KeyV") key = "Ctrl+Shift+V";
       else if (e.shiftKey && e.code === "KeyD") key = "Ctrl+Shift+D";
       else if (!e.shiftKey && e.code === "Comma") key = "Ctrl+,";
       if (!key) return;

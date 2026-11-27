@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/sing-box"],
+    "resources": {
+      "sidecar/sing-box.LICENSE": "licenses/sing-box.LICENSE",
+      "sidecar/sing-box.SOURCE.txt": "licenses/sing-box.SOURCE.txt"
+    }
+  }
+}

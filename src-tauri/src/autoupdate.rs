@@ -155,6 +155,7 @@ async fn install(app: &AppHandle, automatic: bool) -> anyhow::Result<()> {
     };
     let state = app.state::<AppState>();
     state.save_settings();
+    crate::vpn::commands::shutdown(app).await;
     if let Some(engine) = state.engine.get() {
         let _ = tokio::time::timeout(Duration::from_secs(6), engine.shutdown()).await;
     }

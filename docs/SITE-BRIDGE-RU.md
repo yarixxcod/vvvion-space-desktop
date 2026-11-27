@@ -1,5 +1,11 @@
 # Мост сайт ↔ приложение (`window.VvvionDesktop`, API v1)
 
+## Импорт подписки VPN
+
+`window.VvvionDesktop.has("vpn")` обозначает поддержку `importVpn(url, name?) → Promise<boolean>`. Мост v1 принимает только точную форму `https://vvvion.space/api/vpn/<token>` с 20–80 символами `[A-Za-z0-9_-]`. Частота вызовов с сайта ограничена тремя за 30 секунд.
+
+Тот же URL можно передать через `vvvion://vpn/import?url=<URL-encoded>&name=VVVION`. Оба пути открывают предпросмотр. Пользователь подтверждает добавление и подключение в локальном интерфейсе.
+
 Init-скрипт `src-tauri/src/site-init.js` выполняется в WebView2 сайта **до** скриптов
 страницы и только на `https://vvvion.space` / `https://www.vvvion.space` (главный фрейм).
 Он не читает cookie, хранилище и содержимое страницы.

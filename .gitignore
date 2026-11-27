@@ -7,3 +7,5 @@ src-tauri/gen/schemas/
 secret/
 .env
 .env.*
+
+src-tauri/binaries/

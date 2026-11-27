@@ -90,6 +90,58 @@ pub enum OpenRequest {
     Magnet(String),
     TorrentFile(PathBuf),
     SitePath(String),
+    VpnImport(VpnImport),
+}
+
+#[derive(PartialEq, Eq)]
+pub struct VpnImport {
+    pub url: String,
+    pub name: Option<String>,
+}
+
+impl std::fmt::Debug for VpnImport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("VpnImport { .. }")
+    }
+}
+
+impl VpnImport {
+    pub fn new(url: String, name: Option<String>) -> Option<Self> {
+        crate::vpn::vpn_url(&url).then(|| Self {
+            url,
+            name: name.map(|name| vvvion_vpn::label(&name)),
+        })
+    }
+}
+
+pub fn vpn_import_allowed() -> bool {
+    use std::time::{Duration, Instant};
+    static TIMES: parking_lot::Mutex<Vec<Instant>> = parking_lot::const_mutex(Vec::new());
+    let mut times = TIMES.lock();
+    let now = Instant::now();
+    times.retain(|time| now.duration_since(*time) < Duration::from_secs(30));
+    if times.len() >= 3 {
+        return false;
+    }
+    times.push(now);
+    true
+}
+
+fn parse_vpn_import(url: &Url) -> Option<VpnImport> {
+    if url.path() != "/import" || url.fragment().is_some() || !url.username().is_empty()
+        || url.password().is_some() || url.port().is_some() {
+        return None;
+    }
+    let mut source = None;
+    let mut title = None;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "url" if source.is_none() => source = Some(value.into_owned()),
+            "name" if title.is_none() => title = Some(value.into_owned()),
+            _ => return None,
+        }
+    }
+    VpnImport::new(source?, title)
 }
 
 /// Parses command-line arguments Windows passes when the user opens a magnet link,
@@ -109,6 +161,14 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
         } else if lower.starts_with("vvvion://") {
             // vvvion://open/c/chat -> /c/chat
             if let Ok(u) = Url::parse(&a) {
+                if u.host_str() == Some("vpn") {
+                    if a.len() <= 1024 {
+                        if let Some(import) = parse_vpn_import(&u) {
+                            out.push(OpenRequest::VpnImport(import));
+                        }
+                    }
+                    continue;
+                }
                 let path = match u.host_str() {
                     Some("open") | None => u.path().to_string(),
                     Some(h) => format!("/{h}{}", u.path()),
@@ -137,6 +197,20 @@ mod tests {
 
     fn u(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn vpn_import_deep_link_is_restricted_and_redacted() {
+        let token = "test-only-token-012345";
+        let url = format!("https://vvvion.space/api/vpn/{token}");
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("url", &url);
+        let link = format!("vvvion://vpn/import?{}", query.finish());
+        let parsed = parse_args(["vvvion".into(), link.clone()]);
+        assert!(matches!(&parsed[..], [OpenRequest::VpnImport(import)] if import.url == url));
+        assert!(!format!("{parsed:?}").contains(token));
+        assert!(parse_args(["vvvion".into(), format!("{link}&url=other")]).is_empty());
+        assert!(parse_args(["vvvion".into(), "vvvion://vpn/open?url=https://example.org".into()]).is_empty());
     }
 
     #[test]

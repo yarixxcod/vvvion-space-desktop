@@ -155,7 +155,35 @@ export interface AppInfo {
   platform: string;
 }
 
+export interface VpnProfile {
+  id: string; name: string; subscription: boolean; updated: number;
+  quota: { upload: number | null; download: number | null; total: number | null; expire: number | null };
+  nodes: { name: string; kind: string; transport: string; warning: string | null; supported: boolean }[];
+}
+
+export interface VpnStatus {
+  connected: boolean; selected: string; active: string | null; uptime: number; error: string | null;
+}
+
+export interface VpnSnapshot {
+  status: VpnStatus;
+  traffic: { upload: number; download: number; up: number; down: number };
+  connections: { id: string; host: string; chains: string[]; rule: string; upload: number; download: number; start: string }[];
+}
+
 export const api = {
+  vpnList: () => invoke<VpnProfile[]>("vpn_list"),
+  vpnPreview: (text?: string) => invoke<VpnProfile>("vpn_preview", { text: text ?? null }),
+  vpnImport: (id: string, connect: boolean) => invoke<VpnProfile[]>("vpn_import", { id, connect }),
+  vpnRefresh: (id: string) => invoke<VpnProfile[]>("vpn_refresh", { id }),
+  vpnRemove: (id: string) => invoke<VpnProfile[]>("vpn_remove", { id }),
+  vpnRename: (id: string, name: string) => invoke<VpnProfile[]>("vpn_rename", { id, name }),
+  vpnConnect: (tag: string) => invoke<VpnStatus>("vpn_connect", { tag }),
+  vpnDisconnect: () => invoke<VpnStatus>("vpn_disconnect"),
+  vpnSelect: (tag: string) => invoke<VpnStatus>("vpn_select", { tag }),
+  vpnSnapshot: (connections: boolean) => invoke<VpnSnapshot>("vpn_snapshot", { connections }),
+  vpnCheckLatency: (tags: string[]) => invoke<Record<string, number | null>>("vpn_check_latency", { tags }),
+  vpnCloseConnection: (id: string) => invoke<void>("vpn_close_connection", { id }),
   shellReady: () => invoke<void>("shell_ready"),
   appInfo: () => invoke<AppInfo>("app_info"),
   appSettings: () => invoke<AppSettings>("app_settings_get"),

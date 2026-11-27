@@ -1,0 +1,9 @@
+VVVion VPN redistributes the unmodified sing-box v1.14.5 Windows amd64 executable.
+Copyright 2022 SagerNet. GPL-3.0-or-later, with additional terms in sing-box.LICENSE.
+
+Corresponding source (release tag v1.14.5):
+https://github.com/SagerNet/sing-box/tree/v1.14.5
+https://github.com/SagerNet/sing-box/archive/refs/tags/v1.14.5.tar.gz
+
+Original release and build information:
+https://github.com/SagerNet/sing-box/releases/tag/v1.14.5
