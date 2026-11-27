@@ -23,7 +23,8 @@ fn emit(app: &AppHandle, status: &Status) {
 #[tauri::command]
 pub async fn vpn_list(app: AppHandle, webview: Webview) -> CmdResult<Value> {
     let state = app.state::<AppState>();
-    Ok(service(&webview, &state).await?.lock().await.list())
+    let vpn = service(&webview, &state).await?.lock().await;
+    Ok(vpn.list())
 }
 
 #[tauri::command]
@@ -42,10 +43,8 @@ pub async fn vpn_preview(
             .take()
             .ok_or("Нет подписки для импорта")?,
     };
-    mutex
-        .lock()
-        .await
-        .preview(&text, name.as_deref())
+    let mut vpn = mutex.lock().await;
+    vpn.preview(&text, name.as_deref())
         .await
         .map_err(Into::into)
 }
@@ -67,24 +66,15 @@ pub async fn vpn_import(
 #[tauri::command]
 pub async fn vpn_refresh(app: AppHandle, webview: Webview, id: String) -> CmdResult<Value> {
     let state = app.state::<AppState>();
-    service(&webview, &state)
-        .await?
-        .lock()
-        .await
-        .refresh(&id)
-        .await
-        .map_err(Into::into)
+    let mut vpn = service(&webview, &state).await?.lock().await;
+    vpn.refresh(&id).await.map_err(Into::into)
 }
 
 #[tauri::command]
 pub async fn vpn_remove(app: AppHandle, webview: Webview, id: String) -> CmdResult<Value> {
     let state = app.state::<AppState>();
-    service(&webview, &state)
-        .await?
-        .lock()
-        .await
-        .remove(&id)
-        .map_err(Into::into)
+    let mut vpn = service(&webview, &state).await?.lock().await;
+    vpn.remove(&id).map_err(Into::into)
 }
 
 #[tauri::command]
@@ -95,12 +85,8 @@ pub async fn vpn_rename(
     name: String,
 ) -> CmdResult<Value> {
     let state = app.state::<AppState>();
-    service(&webview, &state)
-        .await?
-        .lock()
-        .await
-        .rename(&id, &name)
-        .map_err(Into::into)
+    let mut vpn = service(&webview, &state).await?.lock().await;
+    vpn.rename(&id, &name).map_err(Into::into)
 }
 
 #[tauri::command]
@@ -165,12 +151,64 @@ pub async fn vpn_close_connection(app: AppHandle, webview: Webview, id: String) 
     Ok(())
 }
 
+#[tauri::command]
+pub async fn vpn_settings(app: AppHandle, webview: Webview) -> CmdResult<vvvion_vpn::Settings> {
+    let state = app.state::<AppState>();
+    let vpn = service(&webview, &state).await?.lock().await;
+    Ok(vpn.settings.clone())
+}
+
+#[tauri::command]
+pub async fn vpn_save_settings(
+    app: AppHandle,
+    webview: Webview,
+    settings: vvvion_vpn::Settings,
+) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    service(&webview, &state)
+        .await?
+        .lock()
+        .await
+        .set_settings(settings)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn vpn_diagnostics(app: AppHandle, webview: Webview, tag: String) -> CmdResult<Value> {
+    let state = app.state::<AppState>();
+    let mut vpn = service(&webview, &state).await?.lock().await;
+    vpn.diagnostics(&tag).await.map_err(Into::into)
+}
+
 pub fn watch(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        if cfg!(windows)
+            && !state.quitting.load(std::sync::atomic::Ordering::SeqCst)
+            && super::platform::read_secure::<vvvion_vpn::Settings>(
+                &state.data_dir.join("vpn/settings.bin"),
+            )
+            .is_ok_and(|settings| settings.is_some_and(|settings| settings.autoconnect))
+        {
+            if let Ok(mutex) = state
+                .vpn
+                .get_or_try_init(|| async { Service::load(&state.data_dir).map(Mutex::new) })
+                .await
+            {
+                let mut vpn = mutex.lock().await;
+                if vpn.settings.autoconnect {
+                    let _ = vpn.connect("auto".into()).await;
+                    emit(&app, &vpn.status());
+                }
+            }
+        }
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             let state = app.state::<AppState>();
+            if state.quitting.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
             let Some(mutex) = state.vpn.get() else {
                 continue;
             };
@@ -182,6 +220,15 @@ pub fn watch(app: &AppHandle) {
             if before && vpn.session.is_none() {
                 emit(&app, &vpn.status());
                 crate::notify(&app, "VVVion VPN", "Соединение прервано");
+            }
+            if vpn.retry_connection().await {
+                emit(&app, &vpn.status());
+            }
+            if let Some(profiles) = vpn.auto_refresh().await {
+                let _ = app.emit_to("shell", "vpn-profiles", profiles);
+            }
+            for (title, message) in vpn.subscription_notices() {
+                crate::notify(&app, title, message);
             }
         }
     });

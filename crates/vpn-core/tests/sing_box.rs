@@ -3,7 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use vvvion_vpn::{config, parse};
+use vvvion_vpn::{config, parse, Routing, SessionConfig, Settings};
 
 fn binary() -> Option<PathBuf> {
     let configured = std::env::var_os("VVVION_TEST_SING_BOX").map(PathBuf::from);
@@ -54,16 +54,35 @@ fn validates_real_kernel_config() {
     let mut profile = parse(links).unwrap();
     assert_eq!(profile.nodes.len(), 5);
     profile.id = "fixture".into();
-    for select in ["auto", "n-fixture-0"] {
-        let config = config(
-            std::slice::from_ref(&profile),
-            19820,
-            19821,
-            "ci-test-secret",
-            select,
-        )
-        .unwrap();
-        assert!(start("check", &binary, &config).0.wait().unwrap().success());
+    let rules = std::env::var_os("VVVION_TEST_RULES").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/sidecar/vpn-rules"),
+        PathBuf::from,
+    );
+    for routing in [Routing::All, Routing::RegionalDirect, Routing::BlockedOnly] {
+        for fragment in [false, true] {
+            let settings = Settings {
+                routing,
+                fragment,
+                doh: "https://dns.quad9.net/dns-query".into(),
+                direct: "example.net 198.51.100.0/24".into(),
+                proxy: "example.org".into(),
+                block: "blocked.example".into(),
+                ..Settings::default()
+            };
+            let config = config(
+                std::slice::from_ref(&profile),
+                &settings,
+                SessionConfig {
+                    mixed: 19820,
+                    controller: 19821,
+                    secret: "ci-test-secret",
+                    selected: if fragment { "n-fixture-0" } else { "auto" },
+                    rules_dir: &rules,
+                },
+            )
+            .unwrap();
+            assert!(start("check", &binary, &config).0.wait().unwrap().success());
+        }
     }
 }
 

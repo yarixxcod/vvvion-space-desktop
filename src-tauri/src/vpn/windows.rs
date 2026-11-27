@@ -5,9 +5,14 @@ use std::path::Path;
 use std::process::Child;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
-    Foundation::LocalFree,
+    Foundation::{GlobalFree, LocalFree},
     Networking::WinInet::{
-        InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED,
+        InternetQueryOptionW, InternetSetOptionW, INTERNET_OPTION_PER_CONNECTION_OPTION,
+        INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED,
+        INTERNET_PER_CONN_AUTOCONFIG_URL, INTERNET_PER_CONN_FLAGS, INTERNET_PER_CONN_FLAGS_UI,
+        INTERNET_PER_CONN_OPTIONW, INTERNET_PER_CONN_OPTIONW_0, INTERNET_PER_CONN_OPTION_LISTW,
+        INTERNET_PER_CONN_PROXY_BYPASS, INTERNET_PER_CONN_PROXY_SERVER, PROXY_TYPE_DIRECT,
+        PROXY_TYPE_PROXY,
     },
     Security::Cryptography::{
         CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
@@ -18,7 +23,6 @@ use windows_sys::Win32::{
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     },
 };
-use winreg::{enums::*, RegKey, RegValue};
 
 fn dpapi(data: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
@@ -110,106 +114,170 @@ pub fn job(child: &Child) -> io::Result<OwnedHandle> {
     }
 }
 
-const SETTINGS: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-const KEYS: [&str; 4] = [
-    "ProxyServer",
-    "ProxyOverride",
-    "AutoConfigURL",
-    "ProxyEnable",
-];
+#[derive(Serialize, Deserialize)]
+struct ProxySettings {
+    flags: u32,
+    server: Vec<u16>,
+    bypass: Vec<u16>,
+    pac: Vec<u16>,
+}
 
 #[derive(Serialize, Deserialize)]
 struct Backup {
-    server: String,
-    values: Vec<Option<(u32, Vec<u8>)>>,
+    assigned: Vec<u16>,
+    previous: ProxySettings,
 }
 
-fn settings() -> io::Result<RegKey> {
-    RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(SETTINGS, KEY_READ | KEY_WRITE)
-}
-
-fn delete(key: &RegKey, name: &str) -> io::Result<()> {
-    match key.delete_value(name) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
+fn option_list(options: &mut [INTERNET_PER_CONN_OPTIONW]) -> INTERNET_PER_CONN_OPTION_LISTW {
+    INTERNET_PER_CONN_OPTION_LISTW {
+        dwSize: std::mem::size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32,
+        pszConnection: null_mut(),
+        dwOptionCount: options.len() as u32,
+        dwOptionError: 0,
+        pOptions: options.as_mut_ptr(),
     }
 }
 
-fn broadcast() {
+fn query(options: &mut [INTERNET_PER_CONN_OPTIONW]) -> io::Result<()> {
+    let mut list = option_list(options);
+    let mut size = list.dwSize;
+    // With a null connection name, WinINet selects the current user's default LAN settings.
+    let ok = unsafe {
+        InternetQueryOptionW(
+            null(),
+            INTERNET_OPTION_PER_CONNECTION_OPTION,
+            (&mut list as *mut INTERNET_PER_CONN_OPTION_LISTW).cast(),
+            &mut size,
+        )
+    };
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn take_string(option: INTERNET_PER_CONN_OPTIONW) -> Vec<u16> {
+    // WinINet allocates queried strings with GlobalAlloc. Preserve the original UTF-16 units.
     unsafe {
-        InternetSetOptionW(null_mut(), INTERNET_OPTION_SETTINGS_CHANGED, null(), 0);
-        InternetSetOptionW(null_mut(), INTERNET_OPTION_REFRESH, null(), 0);
+        let pointer = option.Value.pszValue;
+        if pointer.is_null() {
+            return Vec::new();
+        }
+        let mut length = 0;
+        while pointer.add(length).read() != 0 {
+            length += 1;
+        }
+        let value = std::slice::from_raw_parts(pointer, length).to_vec();
+        GlobalFree(pointer.cast());
+        value
     }
+}
+
+fn read_proxy() -> io::Result<ProxySettings> {
+    let mut flags = [INTERNET_PER_CONN_OPTIONW {
+        dwOption: INTERNET_PER_CONN_FLAGS_UI,
+        ..Default::default()
+    }];
+    if query(&mut flags).is_err() {
+        flags[0].dwOption = INTERNET_PER_CONN_FLAGS;
+        query(&mut flags)?;
+    }
+    let mut strings = [
+        INTERNET_PER_CONN_PROXY_SERVER,
+        INTERNET_PER_CONN_PROXY_BYPASS,
+        INTERNET_PER_CONN_AUTOCONFIG_URL,
+    ]
+    .map(|option| INTERNET_PER_CONN_OPTIONW {
+        dwOption: option,
+        ..Default::default()
+    });
+    let result = query(&mut strings);
+    let [server, bypass, pac] = strings.map(take_string);
+    result?;
+    Ok(ProxySettings {
+        flags: unsafe { flags[0].Value.dwValue },
+        server,
+        bypass,
+        pac,
+    })
+}
+
+fn write_proxy(settings: &ProxySettings) -> io::Result<()> {
+    let mut strings = [&settings.server, &settings.bypass, &settings.pac]
+        .map(|value| value.iter().copied().chain([0]).collect::<Vec<_>>());
+    let [server, bypass, pac] = &mut strings;
+    let mut options = [
+        INTERNET_PER_CONN_OPTIONW {
+            dwOption: INTERNET_PER_CONN_FLAGS,
+            Value: INTERNET_PER_CONN_OPTIONW_0 {
+                dwValue: settings.flags,
+            },
+        },
+        INTERNET_PER_CONN_OPTIONW {
+            dwOption: INTERNET_PER_CONN_PROXY_SERVER,
+            Value: INTERNET_PER_CONN_OPTIONW_0 {
+                pszValue: server.as_mut_ptr(),
+            },
+        },
+        INTERNET_PER_CONN_OPTIONW {
+            dwOption: INTERNET_PER_CONN_PROXY_BYPASS,
+            Value: INTERNET_PER_CONN_OPTIONW_0 {
+                pszValue: bypass.as_mut_ptr(),
+            },
+        },
+        INTERNET_PER_CONN_OPTIONW {
+            dwOption: INTERNET_PER_CONN_AUTOCONFIG_URL,
+            Value: INTERNET_PER_CONN_OPTIONW_0 {
+                pszValue: pac.as_mut_ptr(),
+            },
+        },
+    ];
+    let list = option_list(&mut options);
+    unsafe {
+        if InternetSetOptionW(
+            null(),
+            INTERNET_OPTION_PER_CONNECTION_OPTION,
+            (&list as *const INTERNET_PER_CONN_OPTION_LISTW).cast(),
+            list.dwSize,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        InternetSetOptionW(null(), INTERNET_OPTION_SETTINGS_CHANGED, null(), 0);
+        InternetSetOptionW(null(), INTERNET_OPTION_REFRESH, null(), 0);
+    }
+    Ok(())
 }
 
 pub fn apply_proxy(path: &Path, port: u16) -> io::Result<()> {
-    let key = settings()?;
-    let values = KEYS
-        .iter()
-        .map(|name| match key.get_raw_value(name) {
-            Ok(value) => Ok(Some((value.vtype as u32, value.bytes.into_owned()))),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        })
-        .collect::<io::Result<Vec<_>>>()?;
-    let server = format!("127.0.0.1:{port}");
+    let assigned = format!("127.0.0.1:{port}")
+        .encode_utf16()
+        .collect::<Vec<_>>();
+    let previous = read_proxy()?;
     write_secure(
         path,
         &Backup {
-            server: server.clone(),
-            values,
+            assigned: assigned.clone(),
+            previous,
         },
     )?;
-    key.set_value("ProxyServer", &server)?;
-    key.set_value("ProxyOverride", &"vvvion.space;*.vvvion.space;<local>")?;
-    delete(&key, "AutoConfigURL")?;
-    key.set_value("ProxyEnable", &1u32)?;
-    broadcast();
-    Ok(())
+    write_proxy(&ProxySettings {
+        flags: PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY,
+        server: assigned,
+        bypass: "vvvion.space;*.vvvion.space;<local>"
+            .encode_utf16()
+            .collect(),
+        pac: Vec::new(),
+    })
 }
 
 pub fn restore_proxy(path: &Path) -> io::Result<()> {
     let Some(backup) = read_secure::<Backup>(path)? else {
         return Ok(());
     };
-    let key = settings()?;
-    if key.get_value::<String, _>("ProxyServer").ok().as_deref() == Some(backup.server.as_str()) {
-        // Write the identifying value last so a partial restore can be retried.
-        for index in [1, 2, 3, 0] {
-            let name = KEYS[index];
-            match backup
-                .values
-                .get(index)
-                .ok_or_else(|| io::Error::other("invalid proxy backup"))?
-            {
-                Some((kind, bytes)) => {
-                    let vtype = match *kind {
-                        0 => REG_NONE,
-                        1 => REG_SZ,
-                        2 => REG_EXPAND_SZ,
-                        3 => REG_BINARY,
-                        4 => REG_DWORD,
-                        5 => REG_DWORD_BIG_ENDIAN,
-                        6 => REG_LINK,
-                        7 => REG_MULTI_SZ,
-                        8 => REG_RESOURCE_LIST,
-                        9 => REG_FULL_RESOURCE_DESCRIPTOR,
-                        10 => REG_RESOURCE_REQUIREMENTS_LIST,
-                        11 => REG_QWORD,
-                        _ => return Err(io::Error::other("unknown registry type")),
-                    };
-                    key.set_raw_value(
-                        name,
-                        &RegValue {
-                            bytes: bytes.as_slice().into(),
-                            vtype,
-                        },
-                    )?;
-                }
-                None => delete(&key, name)?,
-            }
-        }
-        broadcast();
+    if read_proxy()?.server == backup.assigned {
+        write_proxy(&backup.previous)?;
     }
     std::fs::remove_file(path)
 }

@@ -11,6 +11,18 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const lock = JSON.parse(await readFile(join(root, "src-tauri/sidecar/sing-box.lock.json")));
 const target = join(root, "src-tauri/binaries/sing-box-x86_64-pc-windows-msvc.exe");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const rules = JSON.parse(await readFile(join(root, "src-tauri/sidecar/rules.lock.json")));
+const ruleDir = join(root, "src-tauri/sidecar/vpn-rules");
+await mkdir(ruleDir, { recursive: true });
+await Promise.all(rules.map(async (rule) => {
+  const path = join(ruleDir, rule.name);
+  if (await readFile(path).then((bytes) => hash(bytes) === rule.sha256, () => false)) return;
+  const response = await fetch(rule.url, { signal: AbortSignal.timeout(120_000) });
+  if (!response.ok) throw new Error(`Rule download failed (HTTP ${response.status})`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (hash(bytes) !== rule.sha256) throw new Error(`Routing rules SHA-256 mismatch: ${rule.name}`);
+  await writeFile(path, bytes);
+}));
 if (await readFile(target).then((bytes) => hash(bytes) === lock.exe_sha256, () => false)) process.exit(0);
 
 const staging = await mkdtemp(join(tmpdir(), "vvvion-sing-box-"));

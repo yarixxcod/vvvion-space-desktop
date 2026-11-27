@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
-use vvvion_vpn::{label, parse, tag, Profile, Quota, MAX_BODY};
+use vvvion_vpn::{label, parse, tag, Profile, Quota, Settings, MAX_BODY};
 
 #[derive(Debug)]
 pub struct Failure(&'static str);
@@ -51,6 +51,7 @@ fn unix_time() -> u64 {
 #[derive(Serialize)]
 pub struct Status {
     connected: bool,
+    reconnecting: bool,
     selected: String,
     active: Option<String>,
     uptime: u64,
@@ -66,6 +67,10 @@ pub struct Service {
     active: Option<String>,
     error: Option<&'static str>,
     refresh_block: Option<Instant>,
+    settings: Settings,
+    retry: Option<(Instant, u32)>,
+    last_refresh_scan: Instant,
+    notices: std::collections::HashSet<String>,
 }
 
 pub fn recover(data_dir: &Path) -> Result<()> {
@@ -79,6 +84,9 @@ impl Service {
         let profiles = platform::read_secure(&path.join("store.bin"))
             .map_err(|_| Failure("Не удалось открыть хранилище VPN"))?
             .unwrap_or_default();
+        let settings = platform::read_secure(&path.join("settings.bin"))
+            .map_err(|_| Failure("Не удалось прочитать настройки VPN"))?
+            .unwrap_or_default();
         Ok(Self {
             path,
             profiles,
@@ -88,6 +96,10 @@ impl Service {
             active: None,
             error: None,
             refresh_block: None,
+            settings,
+            retry: None,
+            last_refresh_scan: Instant::now(),
+            notices: Default::default(),
         })
     }
 
@@ -96,6 +108,89 @@ impl Service {
             .map_err(|_| Failure("Не удалось сохранить профили VPN"))?;
         self.profiles = profiles;
         Ok(())
+    }
+
+    fn set_settings(&mut self, settings: Settings) -> Result<()> {
+        if self.session.is_some() {
+            return Err(Failure("Отключите VPN для изменения настроек"));
+        }
+        settings.check().map_err(Failure)?;
+        platform::write_secure(&self.path.join("settings.bin"), &settings)
+            .map_err(|_| Failure("Не удалось сохранить настройки VPN"))?;
+        if !settings.reconnect {
+            self.retry = None;
+        }
+        self.settings = settings;
+        Ok(())
+    }
+
+    async fn auto_refresh(&mut self) -> Option<Value> {
+        if self.session.is_some()
+            || self.retry.is_some()
+            || self.last_refresh_scan.elapsed() < Duration::from_secs(60)
+        {
+            return None;
+        }
+        self.last_refresh_scan = Instant::now();
+        let now = unix_time();
+        let id = self
+            .profiles
+            .iter()
+            .filter(|p| p.source.is_some() && now.saturating_sub(p.updated) >= p.interval)
+            .min_by_key(|p| p.updated)
+            .map(|p| p.id.clone())?;
+        self.refresh(&id).await.ok()
+    }
+
+    fn subscription_notices(&mut self) -> Vec<(&'static str, &'static str)> {
+        let now = unix_time();
+        let mut messages = Vec::new();
+        for profile in &self.profiles {
+            if let Some(expire) = profile.quota.expire.filter(|expire| *expire > now) {
+                let remaining = expire - now;
+                let threshold = if remaining <= 86_400 {
+                    Some((1, "Подписка истекает в течение суток"))
+                } else if remaining <= 259_200 {
+                    Some((3, "Подписка истекает в течение трёх дней"))
+                } else {
+                    None
+                };
+                if let Some((days, message)) = threshold {
+                    if self
+                        .notices
+                        .insert(format!("{}:{expire}:{days}", profile.id))
+                    {
+                        messages.push(("Срок действия VPN", message));
+                    }
+                }
+            }
+            if let (Some(up), Some(down), Some(total)) = (
+                profile.quota.upload,
+                profile.quota.download,
+                profile.quota.total,
+            ) {
+                if total > 0 {
+                    let share = u128::from(up.saturating_add(down)) * 100 / u128::from(total);
+                    let threshold = if share >= 95 {
+                        Some((95, "Израсходовано 95% квоты или больше"))
+                    } else if share >= 80 {
+                        Some((80, "Израсходовано 80% квоты или больше"))
+                    } else {
+                        None
+                    };
+                    if let Some((percent, message)) = threshold {
+                        if self.notices.insert(format!(
+                            "{}:{total}:{}:{percent}",
+                            profile.id,
+                            profile.quota.expire.unwrap_or(0)
+                        )) {
+                            messages.push(("Квота VPN", message));
+                        }
+                    }
+                }
+            }
+        }
+        messages
     }
 
     async fn load_profile(&mut self, text: &str, name: Option<&str>) -> Result<Profile> {
@@ -310,6 +405,7 @@ impl Service {
 
     async fn connect(&mut self, selected: String) -> Result<Status> {
         self.check_alive();
+        self.retry = None;
         if self.session.is_some() {
             return self.select(selected).await;
         }
@@ -317,7 +413,7 @@ impl Service {
         platform::restore_proxy(&backup)
             .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))?;
         self.error = None;
-        match Session::start(&self.profiles, Some(&backup), &selected).await {
+        match Session::start(&self.profiles, Some(&backup), &selected, &self.settings).await {
             Ok(session) => {
                 self.session = Some(session);
                 self.active = None;
@@ -341,12 +437,33 @@ impl Service {
                 Ok(()) => "VPN отключился после завершения ядра",
                 Err(error) => error.0,
             });
+            if self.settings.reconnect {
+                self.retry = Some((Instant::now() + Duration::from_secs(2), 0));
+            }
         }
+    }
+
+    async fn retry_connection(&mut self) -> bool {
+        let Some((deadline, attempts)) = self.retry else {
+            return false;
+        };
+        if Instant::now() < deadline {
+            return false;
+        }
+        let selected = self.selected.clone();
+        if self.connect(selected).await.is_err() && attempts < 5 {
+            self.retry = Some((
+                Instant::now() + Duration::from_secs(4 << attempts),
+                attempts + 1,
+            ));
+        }
+        true
     }
 
     fn status(&self) -> Status {
         Status {
             connected: self.session.is_some(),
+            reconnecting: self.retry.is_some(),
             selected: self.selected.clone(),
             active: self.active.clone(),
             uptime: self
@@ -358,6 +475,7 @@ impl Service {
     }
 
     pub fn disconnect(&mut self) -> Result<()> {
+        self.retry = None;
         self.active = None;
         self.error = None;
         if let Some(mut session) = self.session.take() {
@@ -406,7 +524,7 @@ impl Service {
         let session = if let Some(session) = &self.session {
             session
         } else {
-            temporary = Session::start(&self.profiles, None, "auto").await?;
+            temporary = Session::start(&self.profiles, None, "auto", &self.settings).await?;
             &temporary
         };
         let mut requests = tokio::task::JoinSet::new();
@@ -431,6 +549,90 @@ impl Service {
             result.insert(id, value);
         }
         Ok(Value::Object(result))
+    }
+
+    async fn diagnostics(&mut self, selected: &str) -> Result<Value> {
+        let (profile, node) = self
+            .profiles
+            .iter()
+            .find_map(|profile| {
+                profile
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .find(|(index, node)| {
+                        node.outbound.is_some() && tag(profile, *index) == selected
+                    })
+                    .map(|(_, node)| (profile, node))
+            })
+            .ok_or(Failure("Выберите доступный сервер"))?;
+        let outbound = node
+            .outbound
+            .as_ref()
+            .ok_or(Failure("Выберите доступный сервер"))?;
+        let probe_settings = Settings {
+            routing: vvvion_vpn::Routing::All,
+            fragment: self.settings.fragment,
+            up_mbps: self.settings.up_mbps,
+            down_mbps: self.settings.down_mbps,
+            ..Settings::default()
+        };
+        let tcp = if outbound["type"] == "vless" {
+            let host = outbound["server"].as_str().unwrap_or_default();
+            let port = outbound["server_port"].as_u64().unwrap_or(443) as u16;
+            Some(
+                tokio::time::timeout(
+                    Duration::from_secs(4),
+                    tokio::net::TcpStream::connect((host, port)),
+                )
+                .await
+                .is_ok_and(|result| result.is_ok()),
+            )
+        } else {
+            None
+        };
+        let session = Session::start(
+            std::slice::from_ref(profile),
+            None,
+            selected,
+            &probe_settings,
+        )
+        .await?;
+        let latency = data(
+            session
+                .request(Method::GET, &format!("proxies/{selected}/delay"))
+                .query(&[
+                    ("url", "https://www.gstatic.com/generate_204"),
+                    ("timeout", "5000"),
+                ]),
+        )
+        .await
+        .ok()
+        .and_then(|response| response["delay"].as_u64());
+        let probe = session.probe_client()?;
+        let dns = check(probe.get("https://dns.google/resolve?name=example.org&type=A"))
+            .await
+            .ok();
+        let dns = if let Some(response) = dns {
+            response
+                .json::<Value>()
+                .await
+                .is_ok_and(|value| value["Status"] == 0 && value["Answer"].is_array())
+        } else {
+            false
+        };
+        let mut bytes = 0;
+        if let Ok(mut result) =
+            check(probe.get("https://speed.cloudflare.com/__down?bytes=102400")).await
+        {
+            while bytes < 102_400 {
+                let Ok(Some(chunk)) = result.chunk().await else {
+                    break;
+                };
+                bytes += chunk.len();
+            }
+        }
+        Ok(json!({"tcp":tcp,"latency":latency,"dns":dns,"received":bytes.min(102_400)}))
     }
 
     async fn snapshot(&mut self, connections: bool) -> Result<Value> {

@@ -4475,6 +4475,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -6525,7 +6526,6 @@ dependencies = [
  "webview2-com",
  "windows-core",
  "windows-sys 0.61.2",
- "winreg",
 ]
 
 [[package]]
@@ -6552,6 +6552,7 @@ name = "vvvion-vpn"
 version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
+ "ipnet",
  "percent-encoding",
  "serde",
  "serde_json",

@@ -18,6 +18,7 @@ pub struct Session {
     pub client: Client,
     pub endpoint: String,
     secret: String,
+    proxy_port: u16,
     pub running_since: Instant,
     previous: Option<(Instant, u64, u64)>,
 }
@@ -126,6 +127,7 @@ impl Session {
         profiles: &[vvvion_vpn::Profile],
         backup: Option<&Path>,
         selected: &str,
+        settings: &vvvion_vpn::Settings,
     ) -> Result<Self> {
         if !cfg!(windows) {
             return Err(Failure("Подключение VPN доступно в Windows"));
@@ -144,18 +146,30 @@ impl Session {
         let proxy_port = port(&mixed)?;
         let controller_port = port(&controller)?;
         let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let config = vvvion_vpn::config(profiles, proxy_port, controller_port, &secret, selected)
-            .map_err(Failure)?;
+        let rules = binary.with_file_name("vpn-rules");
+        let config = vvvion_vpn::config(
+            profiles,
+            settings,
+            vvvion_vpn::SessionConfig {
+                mixed: proxy_port,
+                controller: controller_port,
+                secret: &secret,
+                selected,
+                rules_dir: &rules,
+            },
+        )
+        .map_err(Failure)?;
         let bytes = serde_json::to_vec(&config)
             .map_err(|_| Failure("Не удалось создать конфигурацию VPN"))?;
         validate(&binary, &bytes).await?;
         let client = direct_client(8)?;
         drop((mixed, controller));
-        let mut child = launch(&binary, "run")?;
+        let child = launch(&binary, "run")?;
         #[cfg(windows)]
         let job = match platform::job(&child) {
             Ok(job) => job,
             Err(_) => {
+                let mut child = child;
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(Failure(
@@ -171,6 +185,7 @@ impl Session {
             client,
             endpoint: format!("http://127.0.0.1:{controller_port}"),
             secret,
+            proxy_port,
             running_since: Instant::now(),
             previous: None,
         };
@@ -220,6 +235,18 @@ impl Session {
                 .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))?;
         }
         Ok(())
+    }
+
+    pub fn probe_client(&self) -> Result<Client> {
+        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", self.proxy_port))
+            .map_err(|_| Failure("Некорректный адрес локального прокси"))?;
+        Client::builder()
+            .no_proxy()
+            .proxy(proxy)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(8))
+            .build()
+            .map_err(|_| Failure("Не удалось запустить диагностику VPN"))
     }
 
     pub fn traffic(&mut self, data: &Value) -> Traffic {

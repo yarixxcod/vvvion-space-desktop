@@ -161,7 +161,10 @@ export function App() {
       let key: string | null = null;
       if (/^Digit[1-9]$/.test(e.code) && !e.shiftKey) key = `Ctrl+${e.code.slice(5)}`;
       else if (e.code === "KeyT") key = e.shiftKey ? "Ctrl+Shift+T" : "Ctrl+T";
-      else if (e.code === "KeyV" && e.shiftKey) key = "Ctrl+Shift+V";
+      else if (e.code === "KeyV" && e.shiftKey) {
+        if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches("input, textarea"))) return;
+        key = "Ctrl+Shift+V";
+      }
       else if (e.code === "KeyD" && e.shiftKey) key = "Ctrl+Shift+D";
       else if (e.code === "KeyJ") key = "Ctrl+J";
       else if (e.code === "Comma") key = "Ctrl+,";

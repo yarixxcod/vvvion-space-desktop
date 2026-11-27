@@ -161,8 +161,15 @@ export interface VpnProfile {
   nodes: { name: string; kind: string; transport: string; warning: string | null; supported: boolean }[];
 }
 
+export interface VpnSettings {
+  routing: "all" | "regionalDirect" | "blockedOnly";
+  direct: string; proxy: string; block: string; doh: string;
+  fragment: boolean; autoconnect: boolean; reconnect: boolean;
+  upMbps: number; downMbps: number; urltestMinutes: number;
+}
+
 export interface VpnStatus {
-  connected: boolean; selected: string; active: string | null; uptime: number; error: string | null;
+  connected: boolean; reconnecting: boolean; selected: string; active: string | null; uptime: number; error: string | null;
 }
 
 export interface VpnSnapshot {
@@ -172,6 +179,8 @@ export interface VpnSnapshot {
 }
 
 export const api = {
+  vpnSettings: () => invoke<VpnSettings>("vpn_settings"),
+  vpnSaveSettings: (settings: VpnSettings) => invoke<void>("vpn_save_settings", { settings }),
   vpnList: () => invoke<VpnProfile[]>("vpn_list"),
   vpnPreview: (text?: string) => invoke<VpnProfile>("vpn_preview", { text: text ?? null }),
   vpnImport: (id: string, connect: boolean) => invoke<VpnProfile[]>("vpn_import", { id, connect }),
@@ -182,6 +191,7 @@ export const api = {
   vpnDisconnect: () => invoke<VpnStatus>("vpn_disconnect"),
   vpnSelect: (tag: string) => invoke<VpnStatus>("vpn_select", { tag }),
   vpnSnapshot: (connections: boolean) => invoke<VpnSnapshot>("vpn_snapshot", { connections }),
+  vpnDiagnostics: (tag: string) => invoke<{ tcp: boolean | null; latency: number | null; dns: boolean; received: number }>("vpn_diagnostics", { tag }),
   vpnCheckLatency: (tags: string[]) => invoke<Record<string, number | null>>("vpn_check_latency", { tags }),
   vpnCloseConnection: (id: string) => invoke<void>("vpn_close_connection", { id }),
   shellReady: () => invoke<void>("shell_ready"),

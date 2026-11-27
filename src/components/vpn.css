@@ -57,3 +57,12 @@
 .vpn-panel { font-family: "Wix Madefor Text Variable", system-ui, sans-serif; }
 .vpn-panel h1, .vpn-panel h2 { font-family: "Exo 2 Variable", system-ui, sans-serif; }
 .vpn-rates strong, .vpn-connect time { font-family: "JetBrains Mono Variable", monospace; }
+.vpn-settings, .vpn-settings-fields { display: grid; gap: 16px; }
+.vpn-settings-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.vpn-settings-fields > button { justify-self: start; }
+.vpn-rule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); padding: 4px 16px 14px; gap: 10px; }
+.vpn-rule-fields label { display: grid; gap: 6px; color: var(--muted); }
+.vpn-rule-fields textarea, .vpn-settings input[type="url"] { min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; color: var(--fg); background: var(--subtle); }
+.vpn-rule-fields textarea { resize: vertical; }
+.vpn-diagnosis { padding: 0 16px 14px; }
+.vpn-diagnosis pre { white-space: pre-wrap; }

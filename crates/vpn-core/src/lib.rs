@@ -1,4 +1,8 @@
 mod links;
+mod settings;
+
+pub use settings::{Routing, Settings};
+use std::path::Path;
 
 use base64::{engine::general_purpose as b64, Engine};
 use serde::{Deserialize, Serialize};
@@ -211,13 +215,26 @@ pub fn tag(profile: &Profile, index: usize) -> String {
     format!("n-{}-{index}", profile.id)
 }
 
+pub struct SessionConfig<'a> {
+    pub mixed: u16,
+    pub controller: u16,
+    pub secret: &'a str,
+    pub selected: &'a str,
+    pub rules_dir: &'a Path,
+}
+
 pub fn config(
     profiles: &[Profile],
-    mixed: u16,
-    controller: u16,
-    secret: &str,
-    selected: &str,
+    settings: &Settings,
+    session: SessionConfig<'_>,
 ) -> Result<Value, &'static str> {
+    let SessionConfig {
+        mixed,
+        controller,
+        secret,
+        selected,
+        rules_dir,
+    } = session;
     let mut nodes = Vec::new();
     let mut tags = Vec::new();
     for profile in profiles {
@@ -244,15 +261,16 @@ pub fn config(
         json!({"type":"direct","tag":"direct"}),
     ];
     outbounds.extend(nodes);
-    Ok(json!({
+    let mut config = json!({
         "log":{"disabled":true},
         "inbounds":[{"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":mixed}],
         "outbounds":outbounds,
-        "route":{"rules":[{"domain_suffix":["vvvion.space"],"outbound":"direct"}],
-                 "default_domain_resolver":"dns-direct","final":"proxy"},
+        "route":{"default_domain_resolver":"dns-direct"},
         "dns":{"servers":[{"type":"local","tag":"dns-direct"}],"final":"dns-direct"},
         "experimental":{"clash_api":{"external_controller":format!("127.0.0.1:{controller}"),"secret":secret}}
-    }))
+    });
+    settings.configure(&mut config, rules_dir)?;
+    Ok(config)
 }
 
 #[cfg(test)]

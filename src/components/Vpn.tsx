@@ -1,14 +1,19 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { api, type VpnProfile, type VpnSnapshot, type VpnStatus } from "../api";
+import { api, on, type VpnProfile, type VpnSettings, type VpnSnapshot, type VpnStatus } from "../api";
 import { bytes, speed } from "../format";
 import { Icon } from "./Icon";
+import { Group, Item, NumItem, Segmented, ToggleItem } from "./Settings";
 import "@fontsource-variable/exo-2";
 import "@fontsource-variable/wix-madefor-text";
 import "@fontsource-variable/jetbrains-mono";
 import "./vpn.css";
 
-const empty = { connected: false, selected: "auto", active: null, uptime: 0, error: null };
+const empty = { connected: false, reconnecting: false, selected: "auto", active: null, uptime: 0, error: null };
 const tabs = ["Главная", "Серверы", "Соединения", "Настройки"] as const;
+const routingOptions: { value: VpnSettings["routing"]; label: string }[] = [
+  { value: "all", label: "Всё" }, { value: "regionalDirect", label: "РФ и КЗ напрямую" },
+  { value: "blockedOnly", label: "Только по списку" },
+];
 const tag = (id: string, index: number) => `n-${id}-${index}`;
 const duration = (seconds: number) =>
   [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
@@ -39,9 +44,11 @@ function Quota({ profile }: { profile: VpnProfile }) {
 export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: number; onIncomingHandled: () => void; onStatus: (status: VpnStatus) => void }) {
   const [tab, setTab] = useState(0);
   const [status, setStatus] = useState<VpnStatus>(empty);
+  const [preferences, setPreferences] = useState<VpnSettings | null>(null);
   const [profiles, setProfiles] = useState<VpnProfile[]>([]);
   const [snapshot, setSnapshot] = useState<VpnSnapshot | null>(null);
   const [history, setHistory] = useState<[number, number][]>([]);
+  const [diagnosis, setDiagnosis] = useState("");
   const [latency, setLatency] = useState<Record<string, number | null>>({});
   const [importing, setImporting] = useState(false);
   const [draft, setDraft] = useState("");
@@ -83,7 +90,9 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: 
   useEffect(() => {
     let active = true;
     void api.vpnList().then((items) => active && setProfiles(items)).catch((err) => active && setMessage(String(err)));
-    return () => { active = false; };
+    void api.vpnSettings().then((settings) => active && setPreferences(settings)).catch((err) => active && setMessage(String(err)));
+    const listener = on<VpnProfile[]>("vpn-profiles", (items) => { if (active) { setProfiles(items); setLatency({}); } });
+    return () => { active = false; void listener.then((unlisten) => unlisten()).catch(() => {}); };
   }, []);
 
   useEffect(() => {
@@ -136,6 +145,10 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: 
   const activeProfile = profiles.find((p) => activeTag.startsWith(`n-${p.id}-`)) ?? profiles[0];
   const activeNode = activeProfile?.nodes.find((_, index) => tag(activeProfile.id, index) === activeTag);
   const traffic = snapshot?.traffic;
+
+  function changeSetting<K extends keyof VpnSettings>(key: K, value: VpnSettings[K]) {
+    setPreferences((current) => current ? { ...current, [key]: value } : current);
+  }
 
   function selectTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 };
@@ -197,11 +210,11 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: 
       {tab === 0 && <div className="vpn-dashboard">
         <section className="vpn-card vpn-connect">
           <button className={`vpn-power ${status.connected ? "is-connected" : ""}`} disabled={busy || (!status.connected && !available.length)}
-            aria-label={status.connected ? "Отключить VPN" : "Подключить VPN"}
-            onClick={() => void run(async () => update(status.connected ? await api.vpnDisconnect() : await api.vpnConnect(selected)))}>
+            aria-label={status.connected || status.reconnecting ? "Отключить VPN" : "Подключить VPN"}
+            onClick={() => void run(async () => update(status.connected || status.reconnecting ? await api.vpnDisconnect() : await api.vpnConnect(selected)))}>
             <Icon name="power" />
           </button>
-          <h2 aria-live="polite">{status.connected ? "Подключено" : "Отключено"}</h2>
+          <h2 aria-live="polite">{status.connected ? "Подключено" : status.reconnecting ? "Переподключение" : "Отключено"}</h2>
           <p>{activeNode?.name || (available.length ? "Автовыбор" : "Добавьте сервер или подписку")}</p>
           {activeNode && <p>{activeNode.kind} · {activeNode.transport.toUpperCase()}</p>}
           {status.connected && <time>{duration(status.uptime)}</time>}
@@ -261,20 +274,84 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus }: { incoming: 
         {snapshot?.connections.length ? <div className="vpn-table">
           <table><thead><tr><th>Хост</th><th>Маршрут</th><th>Трафик ↓ / ↑</th><th>Время</th><th aria-label="Действие" /></tr></thead>
             <tbody>{snapshot.connections.filter((c) => c.host.toLowerCase().includes(search.toLowerCase())).map((c) => <tr key={c.id}>
-              <td>{c.host || "—"}</td><td>{c.rule || c.chains.join(" · ") || "—"}</td>
+              <td>{c.host || "—"}</td><td>{[c.rule, ...c.chains].filter(Boolean).join(" · ") || "—"}</td>
               <td>{bytes(c.download)} / {bytes(c.upload)}</td>
               <td>{Number.isFinite(Date.parse(c.start)) ? duration(Math.max(0, (Date.now() - Date.parse(c.start)) / 1000 | 0)) : "—"}</td>
               <td><button className="btn" disabled={busy} onClick={() => void run(async () => { await api.vpnCloseConnection(c.id); })}>Закрыть</button></td>
             </tr>)}</tbody></table>
         </div> : <p>Нет активных соединений.</p>}
       </section>}
-      {tab === 3 && <section className="vpn-card vpn-group">
-        <h2>Системный прокси Windows</h2>
-        <p>VPN работает в приложениях, которые используют системный прокси. UDP, системный DNS и трафик приложений со своим прокси могут идти напрямую.</p>
-        <button className="btn" disabled={busy} onClick={() => void run(async () => update(await api.vpnDisconnect()))}>Восстановить настройки прокси</button>
-        <h2>Ядро и лицензия</h2>
-        <p>sing-box 1.14.5 · GPL-3.0-or-later. Лицензия и ссылка на исходный код входят в комплект поставки.</p>
-      </section>}
+      {tab === 3 && <div className="vpn-settings">
+        <Group title="Системный прокси Windows">
+          <Item label="Режим подключения" hint="Трафик UDP, DNS и приложений со своим сетевым стеком может идти напрямую." />
+          <Item label="Восстановление прокси">
+            {() => <button className="m3-btn tonal" disabled={busy} onClick={() => void run(async () => update(await api.vpnDisconnect()))}>
+              Восстановить настройки
+            </button>}
+          </Item>
+        </Group>
+        {preferences && <fieldset disabled={status.connected || status.reconnecting || busy} className="vpn-settings-fields">
+          <Group title="Подключение">
+            <ToggleItem label="Подключаться при запуске" checked={preferences.autoconnect} onChange={(value) => changeSetting("autoconnect", value)} />
+            <ToggleItem label="Переподключаться при завершении ядра" checked={preferences.reconnect} onChange={(value) => changeSetting("reconnect", value)} />
+            <NumItem label="Интервал автовыбора" value={preferences.urltestMinutes} min={1} max={120} suffix="мин"
+              onChange={(value) => changeSetting("urltestMinutes", value)} />
+            <ToggleItem label="Фрагментация записей TLS" hint="Применяется к VLESS с TLS. Меняет порядок отправки частей рукопожатия."
+              checked={preferences.fragment} onChange={(value) => changeSetting("fragment", value)} />
+          </Group>
+          <Group title="Маршрутизация">
+            <Item label="Режим">
+              {(ids) => <Segmented value={preferences.routing} options={routingOptions} labelledBy={ids.label}
+                onChange={(value) => changeSetting("routing", value)} />}
+            </Item>
+            <div className="vpn-rule-fields">
+              {([["direct", "Напрямую"], ["proxy", "Через VPN"], ["block", "Заблокировать"]] as const).map(([key, label]) =>
+                <label key={key}>{label}
+                  <textarea value={preferences[key]} maxLength={16384} placeholder="Домен или IP/CIDR"
+                    spellCheck={false} onChange={(event) => changeSetting(key, event.target.value)} />
+                </label>)}
+            </div>
+            <Item label="DNS-over-HTTPS" hint="Пустое поле использует системный DNS. Адрес VPN-узла всегда разрешается напрямую.">
+              {(ids) => <input type="url" aria-labelledby={ids.label} value={preferences.doh} placeholder="https://…/dns-query"
+                maxLength={2048} onChange={(event) => changeSetting("doh", event.target.value)} />}
+            </Item>
+          </Group>
+          <Group title="Hysteria2" note="0 сохраняет настройки скорости из ссылки. Без заданных значений ядро использует BBR.">
+            <NumItem label="Скорость загрузки" value={preferences.downMbps} min={0} max={100000} suffix="Мбит/с"
+              onChange={(value) => changeSetting("downMbps", value)} />
+            <NumItem label="Скорость отдачи" value={preferences.upMbps} min={0} max={100000} suffix="Мбит/с"
+              onChange={(value) => changeSetting("upMbps", value)} />
+          </Group>
+          <button className="btn primary" onClick={() => void run(async () => {
+            await api.vpnSaveSettings(preferences);
+            setMessage("");
+          })}>Сохранить настройки</button>
+        </fieldset>}
+        {status.connected && <p>Для изменения настроек отключите VPN.</p>}
+        <Group title="Диагностика">
+          <Item label="Проверка выбранного сервера" hint="TCP для VLESS, запрос через узел, DNS-over-HTTPS и загрузка 100 КиБ.">
+            {() => <button className="m3-btn tonal" disabled={busy || !available.length} onClick={() => void run(async () => {
+              setDiagnosis("");
+              const result = await api.vpnDiagnostics(activeTag === "auto" || !available.includes(activeTag) ? available[0] : activeTag);
+              const lines = [
+                `TCP: ${result.tcp === null ? "UDP-узел" : result.tcp ? "доступен" : "нет ответа"}`,
+                `Запрос через узел: ${result.latency === null ? "нет ответа" : `${result.latency} мс`}`,
+                `DoH через узел: ${result.dns ? "ответ получен" : "нет ответа"}`,
+                `Загрузка: ${bytes(result.received)} из 100 КиБ`,
+              ];
+              if (result.received >= 15 * 1024 && result.received < 100 * 1024) lines.push("Передача остановилась до конца теста. Попробуйте другой узел.");
+              setDiagnosis(lines.join("\n"));
+            })}>Проверить</button>}
+          </Item>
+          {diagnosis && <div className="vpn-diagnosis">
+            <pre aria-live="polite">{diagnosis}</pre>
+            <button className="m3-btn tonal" onClick={() => void run(async () => { await navigator.clipboard.writeText(diagnosis); })}>Скопировать</button>
+          </div>}
+        </Group>
+        <Group title="Ядро и лицензия">
+          <Item label="sing-box 1.14.5" hint="GPL-3.0-or-later. Текст лицензии и ссылка на исходный код входят в комплект." />
+        </Group>
+      </div>}
     </div>
     <dialog ref={modal} className="vpn-dialog modal" onCancel={(event) => { event.preventDefault(); if (!busy) closeDialog(); }}>
       {importing && <>

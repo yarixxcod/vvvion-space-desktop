@@ -1,0 +1,27 @@
+[
+  {
+    "name": "geosite-category-ru.srs",
+    "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/373e42c9bed681064da09af83977c976f6a85993/sing-box/rule-set-geosite/geosite-category-ru.srs",
+    "sha256": "75d4f4e9c810b6f751d216a940c89fb04e92d740c8eb9a95236368c871bba6e0"
+  },
+  {
+    "name": "geoip-ru.srs",
+    "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/373e42c9bed681064da09af83977c976f6a85993/sing-box/rule-set-geoip/geoip-ru.srs",
+    "sha256": "0bebd3761ab90a9de90d23dfc8dd95dea0dfc44dab5c434ac62fb223fd78dd87"
+  },
+  {
+    "name": "geoip-kz.srs",
+    "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/373e42c9bed681064da09af83977c976f6a85993/sing-box/rule-set-geoip/geoip-kz.srs",
+    "sha256": "fd296e0b36770f18340b3b9752911dc0b61d9ae2e0af7ed1c6b54014b15c936b"
+  },
+  {
+    "name": "geosite-ru-blocked.srs",
+    "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/373e42c9bed681064da09af83977c976f6a85993/sing-box/rule-set-geosite/geosite-ru-blocked.srs",
+    "sha256": "663939c9bb9aae3711f400a2a85fffd2b92a05409734b4389aff5e874668e9f9"
+  },
+  {
+    "name": "geoip-ru-blocked.srs",
+    "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/373e42c9bed681064da09af83977c976f6a85993/sing-box/rule-set-geoip/geoip-ru-blocked.srs",
+    "sha256": "3b8c597366bf4e4fe01a2eb7b8dc8f20fdf25a669da8aca69697b725b2e68050"
+  }
+]

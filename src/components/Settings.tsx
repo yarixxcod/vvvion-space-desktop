@@ -18,7 +18,7 @@ function Switch({ checked, onChange, labelledBy, describedBy }: { checked: boole
 }
 
 /** One list item: leading icon, headline + supporting text, trailing control. */
-function Item({ icon, label, hint, children, mono, onClick }: { icon?: string; label: ReactNode; hint?: ReactNode; children?: (ids: { label: string; hint?: string }) => ReactNode; mono?: boolean; onClick?: () => void }) {
+export function Item({ icon, label, hint, children, mono, onClick }: { icon?: string; label: ReactNode; hint?: ReactNode; children?: (ids: { label: string; hint?: string }) => ReactNode; mono?: boolean; onClick?: () => void }) {
   const id = useId();
   const ids = { label: `${id}-l`, hint: hint ? `${id}-h` : undefined };
   return (
@@ -43,7 +43,7 @@ function Item({ icon, label, hint, children, mono, onClick }: { icon?: string; l
   );
 }
 
-function ToggleItem({ icon, label, hint, checked, onChange }: { icon?: string; label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function ToggleItem({ icon, label, hint, checked, onChange }: { icon?: string; label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <Item icon={icon} label={label} hint={hint} onClick={() => onChange(!checked)}>
       {(ids) => (
@@ -55,7 +55,7 @@ function ToggleItem({ icon, label, hint, checked, onChange }: { icon?: string; l
   );
 }
 
-function NumItem({ icon, label, hint, value, min, max, step = 1, suffix, onChange }: { icon?: string; label: string; hint?: string; value: number; min: number; max: number; step?: number; suffix?: string; onChange: (v: number) => void }) {
+export function NumItem({ icon, label, hint, value, min, max, step = 1, suffix, onChange }: { icon?: string; label: string; hint?: string; value: number; min: number; max: number; step?: number; suffix?: string; onChange: (v: number) => void }) {
   return (
     <Item icon={icon} label={label} hint={hint}>
       {(ids) => (
@@ -92,7 +92,7 @@ function FolderItem({ icon = "folder", label, value, onChange }: { icon?: string
   );
 }
 
-function Segmented<T extends string>({ value, options, onChange, labelledBy }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; labelledBy: string }) {
+export function Segmented<T extends string>({ value, options, onChange, labelledBy }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; labelledBy: string }) {
   return (
     <span className="m3-segmented" role="radiogroup" aria-labelledby={labelledBy}>
       {options.map((o) => (
@@ -105,7 +105,7 @@ function Segmented<T extends string>({ value, options, onChange, labelledBy }: {
   );
 }
 
-function Group({ title, children, note }: { title?: string; children: ReactNode; note?: ReactNode }) {
+export function Group({ title, children, note }: { title?: string; children: ReactNode; note?: ReactNode }) {
   return (
     <section className="m3-group">
       {title && <h3 className="m3-group-title">{title}</h3>}
@@ -432,6 +432,7 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
                   {[
                     ["Ctrl+1…8", "Разделы сайта"],
                     ["Ctrl+T", "VVVion Torrents"],
+                    ["Ctrl+Shift+V", "VVVion VPN"],
                     ["Ctrl+J", "Загрузки"],
                     ["Ctrl+,", "Настройки"],
                     ["Ctrl+O", "Открыть .torrent"],

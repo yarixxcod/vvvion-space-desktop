@@ -64,7 +64,10 @@
       var key = null;
       if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) key = "Ctrl+" + e.code.slice(5);
       else if (e.shiftKey && e.code === "KeyT") key = "Ctrl+Shift+T";
-      else if (e.shiftKey && e.code === "KeyV") key = "Ctrl+Shift+V";
+      else if (e.shiftKey && e.code === "KeyV") {
+        if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches("input, textarea"))) return;
+        key = "Ctrl+Shift+V";
+      }
       else if (e.shiftKey && e.code === "KeyD") key = "Ctrl+Shift+D";
       else if (!e.shiftKey && e.code === "Comma") key = "Ctrl+,";
       if (!key) return;
