@@ -205,7 +205,7 @@ export function App() {
             </div>
           )}
           {panel === "torrents" && <TorrentsPanel incoming={incoming} onIncomingHandled={consumeIncoming} summary={summary} />}
-          {panel === "vpn" && <VpnPanel incoming={vpnImport} onIncomingHandled={() => setVpnImport(0)} onStatus={onVpnStatus} onOpenServices={() => goSite("/c/services")} />}
+          {panel === "vpn" && <VpnPanel incoming={vpnImport} onIncomingHandled={() => setVpnImport(0)} onStatus={onVpnStatus} onOpenServices={() => goSite("/?place=services&svc=vpn")} />}
           {panel === "downloads" && <DownloadsPanel />}
           {panel === "settings" && <SettingsPanel appSettings={settings} onAppSettings={(s) => (setSettings(s), applyTheme(s.theme))} />}
         </main>

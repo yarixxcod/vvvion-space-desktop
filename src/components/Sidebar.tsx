@@ -6,7 +6,7 @@ export type Panel = "site" | "vpn" | "torrents" | "downloads" | "settings";
 // Sections that already exist on vvvion.space (see src/lib/app-nav.ts in the site repo).
 export const SITE_SECTIONS = [
   { path: "/", label: "Главная", icon: "home" },
-  { path: "/c/chat", label: "Чаты", icon: "chat" },
+  { path: "/?place=chat", label: "Чаты", icon: "chat" },
   { path: "/c/feed", label: "Лента", icon: "feed" },
   { path: "/c/play", label: "Медиа", icon: "play" },
   { path: "/c/services", label: "Сервисы", icon: "services" },
@@ -18,8 +18,8 @@ export const SITE_SECTIONS = [
 function activeSection(path: string): string {
   const bare = path.split("?")[0] || "/";
   const place = new URLSearchParams(path.split("?")[1] || "").get("place");
-  if (place) return `/c/${place}`;
-  if (bare.startsWith("/chat") || bare.startsWith("/messages")) return "/c/chat";
+  if (place) return place === "chat" ? "/?place=chat" : `/c/${place}`;
+  if (bare === "/c/chat" || bare.startsWith("/chat") || bare.startsWith("/messages")) return "/?place=chat";
   if (bare === "/disk") return "/c/disk";
   return bare;
 }

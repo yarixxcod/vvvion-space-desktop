@@ -82,6 +82,12 @@ pub fn safe_site_path(path: &str) -> Option<String> {
     if url.path() == "/api" || url.path().starts_with("/api/") {
         return None;
     }
+    if url.path().trim_end_matches('/') == "/c/chat" {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("place", "chat");
+        query.extend_pairs(url.query_pairs().filter(|(key, _)| key != "place"));
+        return Some(format!("/?{}", query.finish()));
+    }
     Some(p.to_string())
 }
 
@@ -159,7 +165,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
                 out.push(OpenRequest::Magnet(a));
             }
         } else if lower.starts_with("vvvion://") {
-            // vvvion://open/c/chat -> /c/chat
+            // vvvion://open/c/chat -> /?place=chat
             if let Ok(u) = Url::parse(&a) {
                 if u.host_str() == Some("vpn") {
                     if a.len() <= 1024 {
@@ -239,7 +245,8 @@ mod tests {
 
     #[test]
     fn site_paths() {
-        assert_eq!(safe_site_path("/c/chat"), Some("/c/chat".into()));
+        assert_eq!(safe_site_path("/c/chat"), Some("/?place=chat".into()));
+        assert_eq!(safe_site_path("/c/chat?place=shop&lang=ru"), Some("/?place=chat&lang=ru".into()));
         assert_eq!(safe_site_path("/chat/abc?x=1"), Some("/chat/abc?x=1".into()));
         assert_eq!(safe_site_path("//evil.com"), None);
         assert_eq!(safe_site_path("https://evil.com"), None);

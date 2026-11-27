@@ -61,9 +61,7 @@ impl AppSettings {
         if !matches!(self.theme.as_str(), "system" | "dark" | "light") {
             self.theme = "system".into();
         }
-        if crate::nav::safe_site_path(&self.last_path).is_none() {
-            self.last_path = "/".into();
-        }
+        self.last_path = crate::nav::safe_site_path(&self.last_path).unwrap_or_else(|| "/".into());
         self
     }
 
