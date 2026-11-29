@@ -2,7 +2,7 @@ name: Build Windows
 
 on:
   push:
-    branches: [main, 'build/0.4.1-signed']
+    branches: [main]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -58,7 +58,7 @@ jobs:
     name: Windows x64 installer
     runs-on: windows-latest
     env:
-      REQUIRE_UPDATER_SIGNATURE: ${{ (github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/build/0.4.1-signed')) }}
+      REQUIRE_UPDATER_SIGNATURE: ${{ github.ref_type == 'tag' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -100,9 +100,9 @@ jobs:
       - name: Build NSIS + MSI
         shell: pwsh
         env:
-          # An explicitly requested signed artifact for 0.4.1. The release job still requires a tag.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ (github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/build/0.4.1-signed')) && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/build/0.4.1-signed')) && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          # Updater signing key only on v* tags. Pull requests and branch pushes stay unsigned.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -117,7 +117,7 @@ jobs:
             '{"bundle":{"createUpdaterArtifacts":true}}' | Set-Content -Encoding utf8 updater.conf.json
             npx tauri build --config updater.conf.json
           } elseif ($env:REQUIRE_UPDATER_SIGNATURE -eq "true") {
-            throw "Updater signing key is required for signed builds"
+            throw "Updater signing key is required for tag builds"
           } else {
             Write-Host "Building without updater signatures (not a v* tag)"
             npx tauri build
