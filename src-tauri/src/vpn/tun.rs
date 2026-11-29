@@ -3,7 +3,10 @@
 
 use super::{Failure, Result};
 use serde_json::Value;
+
+#[cfg(windows)]
 use std::path::Path;
+#[cfg(windows)]
 use vvvion_vpn_helper::install_blocks_tun;
 
 #[cfg(windows)]
@@ -26,6 +29,7 @@ pub struct Helper {
 #[cfg(not(windows))]
 pub struct Helper;
 
+#[cfg(windows)]
 pub fn explain_install(path: &Path) -> Result<()> {
     if !path.is_file() {
         return Err(Failure("Не найден компонент TUN. Переустановите приложение."));
@@ -36,11 +40,12 @@ pub fn explain_install(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg_attr(not(windows), allow(clippy::unused_async))]
 pub async fn launch(config: &Value) -> Result<Helper> {
     #[cfg(not(windows))]
     {
         let _ = config;
-        return Err(Failure("Режим TUN доступен только в Windows"));
+        Err(Failure("Режим TUN доступен только в Windows"))
     }
     #[cfg(windows)]
     {
@@ -60,45 +65,55 @@ pub async fn launch(config: &Value) -> Result<Helper> {
         if !valid_pipe_name(&pipe_name) {
             return Err(Failure("Не удалось подготовить канал VPN"));
         }
-        let file = wide(helper_path.as_os_str());
-        let params = wide(std::ffi::OsStr::new(&pipe_name));
-        let verb = wide(std::ffi::OsStr::new("runas"));
-        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-        info.lpVerb = verb.as_ptr();
-        info.lpFile = file.as_ptr();
-        info.lpParameters = params.as_ptr();
-        info.nShow = 0;
-        let raised = unsafe { ShellExecuteExW(&mut info) };
-        if raised == 0 || info.hProcess.is_null() {
-            return Err(if unsafe { GetLastError() } == ERROR_CANCELLED {
-                Failure("Отказано в доступе. VPN не включён. Можно использовать системный прокси.")
-            } else {
-                Failure("Не удалось запросить права администратора")
-            });
-        }
-        let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess as _) };
+        let process = {
+            let file = wide(helper_path.as_os_str());
+            let params = wide(std::ffi::OsStr::new(&pipe_name));
+            let verb = wide(std::ffi::OsStr::new("runas"));
+            let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+            info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+            info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+            info.lpVerb = verb.as_ptr();
+            info.lpFile = file.as_ptr();
+            info.lpParameters = params.as_ptr();
+            info.nShow = 0;
+            let raised = unsafe { ShellExecuteExW(&mut info) };
+            if raised == 0 || info.hProcess.is_null() {
+                return Err(if unsafe { GetLastError() } == ERROR_CANCELLED {
+                    Failure("Отказано в доступе. VPN не включён. Можно использовать системный прокси.")
+                } else {
+                    Failure("Не удалось запросить права администратора")
+                });
+            }
+            unsafe { OwnedHandle::from_raw_handle(info.hProcess as _) }
+        };
         let deadline = Instant::now() + Duration::from_secs(60);
         let mut pipe = None;
         while Instant::now() < deadline {
             if !process_alive(process.as_raw_handle()) {
                 return Err(Failure("Служба VPN закрылась до подключения"));
             }
-            let name = wide(std::ffi::OsStr::new(&pipe_name));
-            let handle = unsafe {
-                CreateFileW(
-                    name.as_ptr(),
-                    FILE_GENERIC_READ | FILE_GENERIC_WRITE,
-                    FILE_SHARE_READ,
-                    std::ptr::null(),
-                    OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL,
-                    std::ptr::null_mut(),
-                )
+            // `HANDLE` is `*mut c_void` and not `Send`. Drop it before the await.
+            let opened = {
+                let name = wide(std::ffi::OsStr::new(&pipe_name));
+                let handle = unsafe {
+                    CreateFileW(
+                        name.as_ptr(),
+                        FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+                        FILE_SHARE_READ,
+                        std::ptr::null(),
+                        OPEN_EXISTING,
+                        FILE_ATTRIBUTE_NORMAL,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                    Some(unsafe { File::from_raw_handle(handle as _) })
+                } else {
+                    None
+                }
             };
-            if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
-                pipe = Some(unsafe { File::from_raw_handle(handle as _) });
+            if let Some(file) = opened {
+                pipe = Some(file);
                 break;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
