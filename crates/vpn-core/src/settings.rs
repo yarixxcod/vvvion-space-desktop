@@ -12,6 +12,16 @@ pub enum Routing {
     BlockedOnly,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Capture {
+    /// WinINet system proxy. Other apps can bypass it.
+    #[default]
+    SystemProxy,
+    /// TUN adapter. Needs an elevated helper and a per-machine install.
+    Tun,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -26,6 +36,7 @@ pub struct Settings {
     pub up_mbps: u32,
     pub down_mbps: u32,
     pub urltest_minutes: u16,
+    pub capture: Capture,
 }
 
 impl Default for Settings {
@@ -42,6 +53,7 @@ impl Default for Settings {
             up_mbps: 0,
             down_mbps: 0,
             urltest_minutes: 3,
+            capture: Capture::SystemProxy,
         }
     }
 }
