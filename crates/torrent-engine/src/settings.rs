@@ -66,6 +66,9 @@ pub struct TorrentSettings {
     pub peer_limit: u32,
     /// Show a Windows notification when a download finishes.
     pub notify_on_complete: bool,
+    /// Send outgoing torrent traffic through the local VPN SOCKS inbound.
+    /// If VPN is down, torrents are paused instead of connecting directly.
+    pub via_vpn: bool,
 }
 
 impl Default for TorrentSettings {
@@ -84,6 +87,7 @@ impl Default for TorrentSettings {
             listen_port: 0,
             peer_limit: 80,
             notify_on_complete: true,
+            via_vpn: false,
         }
     }
 }

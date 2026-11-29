@@ -14,6 +14,9 @@ pub struct Session {
     child: Child,
     #[cfg(windows)]
     _job: std::os::windows::io::OwnedHandle,
+    /// Held with write-sharing denied so the verified sing-box.exe cannot be
+    /// replaced between the hash check and process start.
+    _core_lock: std::fs::File,
     proxy_backup: Option<PathBuf>,
     pub client: Client,
     pub endpoint: String,
@@ -36,14 +39,33 @@ pub struct Traffic {
     pub down: u64,
 }
 
-fn verified_binary() -> Result<PathBuf> {
+fn open_core(path: &Path) -> Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Read and delete may be shared; write may not. Held across the hash and CreateProcess.
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+        return std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(path)
+            .map_err(|_| Failure("Ядро VPN отсутствует в установке"));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err(Failure("Ядро VPN отсутствует в установке"))
+    }
+}
+
+fn verified_binary() -> Result<(PathBuf, std::fs::File)> {
     let executable =
         std::env::current_exe().map_err(|_| Failure("Не найден каталог приложения"))?;
     let binary = executable.with_file_name("sing-box.exe");
     let manifest: Manifest = serde_json::from_str(include_str!("../../sidecar/sing-box.lock.json"))
         .map_err(|_| Failure("Повреждён манифест VPN"))?;
-    let mut file =
-        std::fs::File::open(&binary).map_err(|_| Failure("Ядро VPN отсутствует в установке"))?;
+    let mut file = open_core(&binary)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 32 * 1024];
     loop {
@@ -60,7 +82,7 @@ fn verified_binary() -> Result<PathBuf> {
             "SHA-256 ядра VPN не совпадает. Переустановите приложение.",
         ));
     }
-    Ok(binary)
+    Ok((binary, file))
 }
 
 fn launch(binary: &Path, action: &str) -> Result<Child> {
@@ -132,7 +154,7 @@ impl Session {
         if !cfg!(windows) {
             return Err(Failure("Подключение VPN доступно в Windows"));
         }
-        let binary = verified_binary()?;
+        let (binary, core_lock) = verified_binary()?;
         let mixed = TcpListener::bind(("127.0.0.1", 0))
             .map_err(|_| Failure("Нет локального порта для прокси"))?;
         let controller = TcpListener::bind(("127.0.0.1", 0))
@@ -182,6 +204,7 @@ impl Session {
             #[cfg(windows)]
             _job: job,
             proxy_backup: backup.map(Path::to_owned),
+            _core_lock: core_lock,
             client,
             endpoint: format!("http://127.0.0.1:{controller_port}"),
             secret,
@@ -203,6 +226,12 @@ impl Session {
                 .await
                 .is_ok_and(|response| response.status().is_success())
             {
+                #[cfg(windows)]
+                if !platform::mixed_listener_is(session.child.id(), proxy_port) {
+                    return Err(Failure(
+                        "Локальный порт прокси занят другим процессом. Системный прокси не изменён.",
+                    ));
+                }
                 if let Some(path) = backup {
                     platform::apply_proxy(path, proxy_port)
                         .map_err(|_| Failure("Не удалось включить системный прокси Windows"))?;
@@ -235,6 +264,10 @@ impl Session {
                 .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))?;
         }
         Ok(())
+    }
+
+    pub fn proxy_port(&self) -> u16 {
+        self.proxy_port
     }
 
     pub fn probe_client(&self) -> Result<Client> {

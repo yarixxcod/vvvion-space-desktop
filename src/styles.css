@@ -58,6 +58,9 @@ body {
 input, textarea, select, button { font: inherit; color: inherit; }
 input, textarea, .mono, .path { user-select: text; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
 ::selection { color: var(--accent-fg); background: var(--accent); }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }

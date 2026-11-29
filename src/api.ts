@@ -98,6 +98,7 @@ export interface TorrentSettings {
   listenPort: number;
   peerLimit: number;
   notifyOnComplete: boolean;
+  viaVpn: boolean;
 }
 
 export interface AppSettings {
@@ -157,6 +158,11 @@ export interface AppInfo {
 
 export type VpnAccountState = "loading" | "ready" | "empty" | "guest" | "unavailable" | "blocked" | "expired" | "exhausted";
 
+export interface VpnAccountStatus {
+  state: VpnAccountState;
+  message: string | null;
+}
+
 export interface VpnProfile {
   id: string; name: string; subscription: boolean; updated: number;
   quota: { upload: number | null; download: number | null; total: number | null; expire: number | null };
@@ -183,7 +189,7 @@ export interface VpnSnapshot {
 export const api = {
   vpnSettings: () => invoke<VpnSettings>("vpn_settings"),
   vpnSaveSettings: (settings: VpnSettings) => invoke<void>("vpn_save_settings", { settings }),
-  vpnAccountStatus: () => invoke<VpnAccountState>("vpn_account_status"),
+  vpnAccountStatus: () => invoke<VpnAccountStatus>("vpn_account_status"),
   vpnSyncAccount: () => invoke<void>("vpn_sync_account"),
   vpnList: () => invoke<VpnProfile[]>("vpn_list"),
   vpnPreview: (text?: string) => invoke<VpnProfile>("vpn_preview", { text: text ?? null }),

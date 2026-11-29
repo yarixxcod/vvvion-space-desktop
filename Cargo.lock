@@ -6494,9 +6494,10 @@ dependencies = [
 
 [[package]]
 name = "vvvion-space-desktop"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "dirs 6.0.0",
  "hex",
  "parking_lot 0.12.5",
@@ -6530,7 +6531,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-torrent"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6549,7 +6550,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-vpn"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.23.1",
  "ipnet",

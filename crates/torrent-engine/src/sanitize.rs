@@ -17,8 +17,9 @@ const RESERVED: &[&str] = &[
 /// File extensions that are executable or script-like on Windows. Such files are
 /// never opened automatically; the UI shows a warning next to them.
 const RISKY_EXT: &[&str] = &[
-    "exe", "msi", "bat", "cmd", "com", "scr", "pif", "ps1", "vbs", "vbe", "js", "jse", "wsf",
-    "wsh", "hta", "cpl", "lnk", "reg", "dll", "jar", "msc", "appx", "msix",
+    "exe", "msi", "bat", "cmd", "com", "scr", "pif", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
+    "wsh", "hta", "cpl", "lnk", "reg", "dll", "jar", "msc", "appx", "msix", "url", "scf", "inf",
+    "chm", "iso", "img", "vhd", "vhdx", "docm", "xlsm", "pptm", "py", "pyw",
 ];
 
 /// Checks one path component (a folder or file name).
@@ -139,6 +140,11 @@ mod tests {
     fn risky_extensions() {
         assert!(is_risky(Path::new("setup.EXE")));
         assert!(is_risky(Path::new("x/run.ps1")));
+        assert!(is_risky(Path::new("click.url")));
+        assert!(is_risky(Path::new("disk.vhdx")));
+        assert!(is_risky(Path::new("macro.docm")));
+        assert!(is_risky(Path::new("tool.pyw")));
         assert!(!is_risky(Path::new("movie.mkv")));
+        assert!(!is_risky(Path::new("notes.txt")));
     }
 }

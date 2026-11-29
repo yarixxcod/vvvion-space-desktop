@@ -42,6 +42,10 @@ async fn downloads_from_local_seeder_and_survives_restart() {
     let torrent_path = tmp.path().join("pack.torrent");
     std::fs::write(&torrent_path, &torrent_bytes).unwrap();
     let seed_port = seeder.announce_port().expect("seeder port");
+    // The seeder listens on [::] with librqbit dual-stack (IPV6_V6ONLY off).
+    // An IPv4 client on 127.0.0.1 must be accepted, including on Windows.
+    std::net::TcpStream::connect(("127.0.0.1", seed_port))
+        .expect("IPv4 client should reach the dual-stack listen port");
 
     let data = tmp.path().join("engine");
     let dl = tmp.path().join("downloads");

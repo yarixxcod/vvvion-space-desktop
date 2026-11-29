@@ -1,5 +1,7 @@
 pub(crate) mod account;
 pub mod commands;
+mod listen;
+mod proxy;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
@@ -12,6 +14,7 @@ mod platform {
     pub fn restore_proxy(_: &Path) -> io::Result<()> {
         Ok(())
     }
+    pub fn stop_bundled_core() {}
     pub fn apply_proxy(_: &Path, _: u16) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
@@ -64,6 +67,7 @@ pub struct Service {
     profiles: Vec<Profile>,
     account: Option<Profile>,
     account_state: account::SyncState,
+    account_detail: Option<&'static str>,
     session_account: bool,
     session_tags: Vec<String>,
     preview: Option<Profile>,
@@ -79,8 +83,25 @@ pub struct Service {
 }
 
 pub fn recover(data_dir: &Path) -> Result<()> {
+    // Same predicate as `--restore-proxy`: if the user replaced our proxy, do not write it back.
     platform::restore_proxy(&data_dir.join("vpn/proxy-backup.bin"))
         .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))
+}
+
+/// Roaming data directory Tauri uses for identifier `space.vvvion.desktop`.
+pub fn app_data_dir() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("space.vvvion.desktop")
+}
+
+/// Installer/uninstaller entry: no window, no logs of proxy values.
+pub fn restore_for_uninstall() -> i32 {
+    platform::stop_bundled_core();
+    match recover(&app_data_dir()) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
 }
 
 impl Service {
@@ -97,6 +118,7 @@ impl Service {
             profiles,
             account: None,
             account_state: account::SyncState::default(),
+            account_detail: None,
             session_account: false,
             session_tags: Vec::new(),
             preview: None,
@@ -201,7 +223,9 @@ impl Service {
         }
         messages
     }
+}
 
+impl Service {
     async fn load_profile(&mut self, text: &str, name: Option<&str>) -> Result<Profile> {
         let text = text.trim();
         let mut profile = if text.starts_with("https://") && !text.contains(char::is_whitespace) {
@@ -492,6 +516,13 @@ impl Service {
         }
     }
 
+    pub(crate) fn account_view(&self) -> account::AccountView {
+        account::AccountView {
+            state: self.account_state,
+            message: self.account_detail,
+        }
+    }
+
     pub fn disconnect(&mut self) -> Result<()> {
         self.retry = None;
         self.session_account = false;
@@ -523,6 +554,10 @@ impl Service {
         self.active = None;
         self.selected = selected;
         Ok(self.status())
+    }
+
+    pub fn socks_port(&self) -> Option<u16> {
+        self.session.as_ref().map(|session| session.proxy_port())
     }
 
     fn node_tags(&self) -> Vec<String> {
@@ -714,4 +749,16 @@ async fn data(request: reqwest::RequestBuilder) -> Result<Value> {
 
 pub fn vpn_url(value: &str) -> bool {
     vvvion_vpn::valid_site_url(value)
+}
+
+#[cfg(test)]
+mod hook_tests {
+    #[test]
+    fn nsis_hooks_restore_proxy_before_install_and_uninstall() {
+        let text = include_str!("../../windows/hooks.nsh");
+        assert!(text.contains("NSIS_HOOK_PREINSTALL"));
+        assert!(text.contains("NSIS_HOOK_PREUNINSTALL"));
+        assert!(text.contains("--restore-proxy"));
+        assert!(text.contains("vvvion-space-desktop.exe"));
+    }
 }
