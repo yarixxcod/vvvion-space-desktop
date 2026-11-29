@@ -6,14 +6,14 @@
 
 | Файл | Когда брать |
 |---|---|
-| `VVVion Space_0.2.2_x64-setup.exe` (NSIS) | **Рекомендуется.** Ставится в профиль пользователя, права администратора не нужны. |
+| `VVVion Space_0.4.0_x64-setup.exe` (NSIS) | **Рекомендуется.** Ставится для всех пользователей в Program Files. Нужны права администратора: без этого режим TUN недоступен. |
 | `VVVion Space_0.2.2_x64_ru-RU.msi` | Для установки через MSI (групповые политики, Intune). Нужны права администратора. |
 | `SHA256SUMS` | Контрольные суммы. |
 
 Проверка целостности в PowerShell:
 
 ```powershell
-Get-FileHash ".\VVVion Space_0.2.2_x64-setup.exe" -Algorithm SHA256
+Get-FileHash ".\VVVion Space_0.4.0_x64-setup.exe" -Algorithm SHA256
 ```
 
 Хеш должен совпасть со строкой из `SHA256SUMS`.
@@ -31,11 +31,19 @@ Get-FileHash ".\VVVion Space_0.2.2_x64-setup.exe" -Algorithm SHA256
 
 ## Установка
 
-1. Запустите `…-setup.exe`, выберите язык (русский/английский).
-2. Установщик поставит программу в `%LOCALAPPDATA%\VVVion Space`, создаст ярлыки в меню «Пуск»
-   и на рабочем столе, зарегистрирует открытие файлов `.torrent`.
+1. Запустите `…-setup.exe`. Windows запросит права администратора (установка для всех пользователей). Выберите язык (русский/английский).
+2. Установщик поставит программу в `%ProgramFiles%\VVVion Space`, создаст ярлыки в меню «Пуск»
+   и на рабочем столе, зарегистрирует открытие файлов `.torrent`. Обновление тоже спрашивает UAC.
 3. Если в системе нет Microsoft Edge WebView2 Runtime (в Windows 11 и обновлённой Windows 10 он
    уже есть), установщик скачает и поставит его сам (нужен интернет).
+
+Сборка 0.3.2 и старше ставилась только текущему пользователю (`%LOCALAPPDATA%\VVVion Space`).
+С 0.4.0 NSIS — `perMachine`. TUN перед повышением проверяет, что `vvvion-vpn-helper.exe` лежит
+под Program Files и что группы Users и Authenticated Users не могут его перезаписать. Иначе
+режим TUN выключен с текстом «Переустановите приложение для всех пользователей».
+
+Вернуться к установке только для текущего пользователя: удалите 0.4.0 и поставьте сборку 0.3.2.
+В 0.4.0 отдельного установщика currentUser нет — иначе helper можно было бы подменить и запустить с UAC.
 
 ## Первый запуск
 
@@ -51,7 +59,7 @@ Get-FileHash ".\VVVion Space_0.2.2_x64-setup.exe" -Algorithm SHA256
 
 | Что | Путь |
 |---|---|
-| Программа | `%LOCALAPPDATA%\VVVion Space` (NSIS) или `Program Files` (MSI) |
+| Программа | `%ProgramFiles%\VVVion Space` (NSIS per-machine и MSI) |
 | Настройки приложения, состояние торрентов | `%APPDATA%\space.vvvion.desktop\` |
 | Профиль WebView2 (cookie сайта, кэш) | `%LOCALAPPDATA%\space.vvvion.desktop\EBWebView` |
 | Торренты по умолчанию | `Загрузки\VVVion Torrents` |
