@@ -35,7 +35,7 @@ impl Reply {
     }
 }
 
-/// TUN stays off unless the helper is a per-machine Program Files binary
+/// Check the installed binaries
 /// whose DACL does not let Users or Authenticated Users write it.
 /// ACL failures are fail-closed (treated as writable).
 pub fn install_blocks_tun(path: &Path) -> bool {
@@ -122,7 +122,7 @@ pub fn valid_pipe_name(value: &str) -> bool {
     rest.len() == 32 && rest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// TUN is allowed only for a per-machine install under Program Files.
+/// The helper name is fixed.
 pub fn helper_path_is_machine_install(path: &Path) -> bool {
     let text = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
     let under_program_files = text.contains("\\program files\\") || text.contains("\\program files (x86)\\");
@@ -143,23 +143,51 @@ pub fn decode(bytes: &[u8]) -> Result<Request, &'static str> {
         }
         "start" if object.len() == 2 && object.contains_key("config") => {
             let config = object.get("config").cloned().ok_or("schema")?;
-            validate_config(&config)?;
+            let rules = std::env::current_exe().map_err(|_| "rejected")?.with_file_name("vpn-rules");
+            validate_config(&config, &rules)?;
             Ok(Request::Start { config })
         }
         _ => Err("schema"),
     }
 }
 
-fn validate_config(config: &Value) -> Result<(), &'static str> {
+fn validate_config(config: &Value, rules_dir: &Path) -> Result<(), &'static str> {
     let object = config.as_object().ok_or("schema")?;
     for key in object.keys() {
         if !matches!(key.as_str(), "log" | "inbounds" | "outbounds" | "route" | "dns" | "experimental") {
             return Err("schema");
         }
     }
+    if config["log"] != serde_json::json!({"disabled": true}) {
+        return Err("rejected");
+    }
+    let experimental = config["experimental"].as_object().filter(|map| map.len() == 1).ok_or("rejected")?;
+    let clash = experimental.get("clash_api").and_then(Value::as_object).filter(|map| map.len() == 2).ok_or("rejected")?;
+    let controller = clash.get("external_controller").and_then(Value::as_str)
+        .and_then(|addr| addr.strip_prefix("127.0.0.1:"))
+        .filter(|port| port.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|port| port.parse::<u16>().ok());
+    let secret = clash.get("secret").and_then(Value::as_str).unwrap_or_default();
+    if controller.is_none_or(|port| port == 0) || secret.is_empty() || secret.chars().count() > 128 {
+        return Err("rejected");
+    }
     let inbounds = config["inbounds"].as_array().ok_or("schema")?;
     if inbounds.len() != 1 || inbounds[0]["type"] != "tun" || inbounds[0]["interface_name"] != "VVVion" {
         return Err("schema");
+    }
+    let inbound = inbounds[0].as_object().ok_or("schema")?;
+    if inbound.keys().any(|key| !matches!(key.as_str(),
+        "type" | "tag" | "interface_name" | "address" | "mtu" | "auto_route" |
+        "strict_route" | "stack" | "dns_mode" | "route_exclude_address"
+    )) {
+        return Err("rejected");
+    }
+    let servers = config["dns"]["servers"].as_array().ok_or("rejected")?;
+    if servers.is_empty() || servers.iter().any(|server| !matches!(server["type"].as_str(), Some("local" | "https"))) {
+        return Err("rejected");
+    }
+    if let Some(sets) = config["route"].get("rule_set") {
+        validate_rule_sets(sets, rules_dir)?;
     }
     let outbounds = config["outbounds"].as_array().ok_or("schema")?;
     for outbound in outbounds {
@@ -174,22 +202,47 @@ fn validate_config(config: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn rule_tags() -> &'static [String] {
+    static TAGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    TAGS.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct Rule { name: String }
+        let lock: Vec<Rule> = serde_json::from_str(include_str!("../../../src-tauri/sidecar/rules.lock.json"))
+            .expect("valid bundled rules lock");
+        lock.into_iter().map(|rule| rule.name.strip_suffix(".srs").expect("binary rule name").to_owned()).collect()
+    })
+}
+
+fn validate_rule_sets(sets: &Value, rules_dir: &Path) -> Result<(), &'static str> {
+    let sets = sets.as_array().ok_or("rejected")?;
+    if sets.is_empty() {
+        return Ok(());
+    }
+    let root = rules_dir.canonicalize().map_err(|_| "rejected")?;
+    for rule in sets {
+        let object = rule.as_object().filter(|map| map.len() == 4).ok_or("rejected")?;
+        let tag = object.get("tag").and_then(Value::as_str).ok_or("rejected")?;
+        let path = object.get("path").and_then(Value::as_str).map(Path::new).ok_or("rejected")?;
+        if rule["type"] != "local" || rule["format"] != "binary" ||
+            !rule_tags().iter().any(|known| known == tag) ||
+            path.components().any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            return Err("rejected");
+        }
+        let canonical = path.canonicalize().map_err(|_| "rejected")?;
+        if canonical != root.join(format!("{tag}.srs")) || !canonical.is_file() {
+            return Err("rejected");
+        }
+    }
+    Ok(())
+}
+
 fn contains_forbidden(value: &Value) -> bool {
     match value {
         Value::Object(map) => {
             for (key, child) in map {
                 if matches!(key.as_str(), "command" | "executable" | "process" | "args" | "dialer") {
                     return true;
-                }
-                if key == "path" {
-                    let Some(path) = child.as_str() else { return true };
-                    if path.contains("..") || path.contains(':') && !path.to_ascii_lowercase().ends_with(".srs") {
-                        return true;
-                    }
-                    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
-                    if !name.ends_with(".srs") || name.contains("..") {
-                        return true;
-                    }
                 }
                 if key == "type" && matches!(child.as_str(), Some("process" | "wireguard" | "ssh" | "socks" | "http" | "shadowsocks")) {
                     return true;
@@ -234,7 +287,7 @@ mod tests {
             "log":{"disabled":true},
             "inbounds":[{"type":"tun","interface_name":"VVVion","address":["172.19.0.1/30"]}],
             "outbounds":[{"type":"direct","tag":"direct"},{"type":"vless","tag":"n-1","server":"example.org","server_port":443}],
-            "route":{"final":"direct","rule_set":[{"type":"local","tag":"geoip-ru","format":"binary","path":"vpn-rules\\geoip-ru.srs"}]},
+            "route":{"final":"direct"},
             "dns":{"final":"dns-direct","servers":[{"type":"local","tag":"dns-direct"}]},
             "experimental":{"clash_api":{"external_controller":"127.0.0.1:9","secret":"x"}}
         }}"#.into()
@@ -255,6 +308,59 @@ mod tests {
     }
 
     #[test]
+    fn validates_generated_config_and_rejects_extra_fields() {
+        use serde_json::json;
+        use vvvion_vpn::{Capture, Routing, SessionConfig, Settings, config, parse};
+        let root = std::env::temp_dir().join(format!("vvvion-helper-test-{}", std::process::id()));
+        let rules = root.join("vpn-rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        for tag in rule_tags() {
+            std::fs::write(rules.join(format!("{tag}.srs")), []).unwrap();
+        }
+        let outside = root.join("geoip-ru.srs");
+        std::fs::write(&outside, []).unwrap();
+        let fixture = parse("vless://00000000-0000-0000-0000-000000000001@example.org:443?security=tls&type=ws&path=%2Fexample&host=example.org").unwrap();
+        let session = || SessionConfig { mixed: 0, controller: 19821, secret: "test", selected: "auto", rules_dir: &rules };
+        for routing in [Routing::All, Routing::RegionalDirect, Routing::BlockedOnly] {
+            let settings = Settings { capture: Capture::Tun, routing, ..Settings::default() };
+            let config = config(std::slice::from_ref(&fixture), &settings, session()).unwrap();
+            assert_eq!(validate_config(&config, &rules), Ok(()));
+        }
+        let settings = Settings { capture: Capture::Tun, ..Settings::default() };
+        let baseline = config(&[fixture], &settings, session()).unwrap();
+        for (path, value) in [
+            (&["log", "output"][..], json!("unused-test-value")),
+            (&["experimental", "clash_api", "external_ui"], json!("unused-test-value")),
+            (&["experimental", "clash_api", "external_ui_download_url"], json!("https://example.invalid")),
+            (&["experimental", "cache_file"], json!({})),
+            (&["experimental", "clash_api", "external_controller"], json!("0.0.0.0:99")),
+            (&["experimental", "clash_api", "secret"], json!("")),
+        ] {
+            let mut invalid = baseline.clone();
+            let mut field = &mut invalid;
+            for part in path {
+                field = &mut field[*part];
+            }
+            *field = value;
+            assert_eq!(validate_config(&invalid, &rules), Err("rejected"), "{path:?}");
+        }
+
+        let mut invalid = baseline.clone();
+        invalid["inbounds"][0]["unused"] = json!(true);
+        assert_eq!(validate_config(&invalid, &rules), Err("rejected"));
+        let mut invalid = baseline.clone();
+        invalid["route"]["rule_set"][1]["path"] = json!(outside);
+        assert_eq!(validate_config(&invalid, &rules), Err("rejected"));
+        let mut invalid = baseline.clone();
+        invalid["route"]["rule_set"][0]["type"] = json!("remote");
+        assert_eq!(validate_config(&invalid, &rules), Err("rejected"));
+        let mut invalid = baseline;
+        invalid["dns"]["servers"][0]["type"] = json!("udp");
+        assert_eq!(validate_config(&invalid, &rules), Err("rejected"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn schema_rejects_junk_size_and_process_launchers() {
         assert!(matches!(decode(b"[]"), Err("schema")));
         assert!(matches!(decode(b"{\"op\":\"stop\",\"extra\":1}"), Err("schema")));
@@ -263,8 +369,6 @@ mod tests {
         assert!(decode(tun_config().as_bytes()).is_ok());
         let process = r#"{"op":"start","config":{"inbounds":[{"type":"tun","interface_name":"VVVion"}],"outbounds":[{"type":"process","command":"calc.exe"}]}}"#;
         assert!(matches!(decode(process.as_bytes()), Err("rejected")));
-        let escape = tun_config().replace("geoip-ru.srs", r"..\\sing-box.exe");
-        assert!(matches!(decode(escape.as_bytes()), Err("rejected")));
         assert!(matches!(decode(&vec![b' '; MAX_MESSAGE + 1]), Err("size")));
         assert_eq!(expected_core_sha256().len(), 64);
     }
