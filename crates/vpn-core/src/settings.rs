@@ -3,6 +3,8 @@ use serde_json::{json, Value};
 use std::path::Path;
 use url::{Host, Url};
 
+const DEFAULT_TUN_DOH: &str = "https://1.1.1.1/dns-query";
+
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Routing {
@@ -100,7 +102,7 @@ impl Settings {
             addresses(source)?;
         }
         if !self.doh.is_empty() {
-            self.doh_server()?;
+            Self::doh_server(&self.doh)?;
         }
         if !(1..=120).contains(&self.urltest_minutes) {
             return Err("Интервал проверки от 1 до 120 минут");
@@ -111,11 +113,11 @@ impl Settings {
         Ok(())
     }
 
-    fn doh_server(&self) -> Result<Value, &'static str> {
-        if self.doh.len() > 2048 {
+    fn doh_server(address: &str) -> Result<Value, &'static str> {
+        if address.len() > 2048 {
             return Err("URL DoH слишком длинный");
         }
-        let url = Url::parse(&self.doh).map_err(|_| "Укажите HTTPS URL сервера DoH")?;
+        let url = Url::parse(address).map_err(|_| "Укажите HTTPS URL сервера DoH")?;
         if url.scheme() != "https"
             || url.host().is_none()
             || !url.username().is_empty()
@@ -140,12 +142,20 @@ impl Settings {
             json!({"protocol":"dns","action":"hijack-dns"}),
             json!({"ip_is_private":true,"outbound":"direct"}),
         ];
+        let mut dns_rules = vec![json!({"domain_suffix":["vvvion.space"],"server":"dns-direct"})];
         for (source, target) in [
             (&self.block, "reject"),
             (&self.direct, "direct"),
             (&self.proxy, "proxy"),
         ] {
             let (domains, ips) = addresses(source)?;
+            if self.capture == Capture::Tun && !domains.is_empty() {
+                dns_rules.push(match target {
+                    "reject" => json!({"domain_suffix":domains,"action":"reject"}),
+                    "direct" => json!({"domain_suffix":domains,"server":"dns-direct"}),
+                    _ => json!({"domain_suffix":domains,"server":"dns-vpn"}),
+                });
+            }
             for (field, values) in [("domain_suffix", domains), ("ip_cidr", ips)] {
                 if values.is_empty() {
                     continue;
@@ -173,7 +183,12 @@ impl Settings {
             ),
         };
         if matches!(self.routing, Routing::RegionalDirect) {
+            let suffixes = ["ru", "xn--p1ai", "kz"];
             rules.push(json!({"domain_suffix":["ru","рф","xn--p1ai","kz"],"outbound":"direct"}));
+            dns_rules.push(json!({"domain_suffix":suffixes,"server":"dns-direct"}));
+            dns_rules.push(json!({"rule_set":["geosite-category-ru"],"server":"dns-direct"}));
+        } else if matches!(self.routing, Routing::BlockedOnly) {
+            dns_rules.push(json!({"rule_set":["geosite-ru-blocked"],"server":"dns-vpn"}));
         }
         if !sets.is_empty() {
             let files = sets.iter().map(|tag| {
@@ -185,9 +200,15 @@ impl Settings {
         data["route"]["rules"] = json!(rules);
         data["route"]["final"] = json!(final_outbound);
 
-        if !self.doh.is_empty() {
+        if self.capture == Capture::Tun {
+            let address = if self.doh.is_empty() { DEFAULT_TUN_DOH } else { &self.doh };
             data["dns"]["servers"] =
-                json!([{"type":"local","tag":"dns-direct"}, self.doh_server()?]);
+                json!([{"type":"local","tag":"dns-direct"}, Self::doh_server(address)?]);
+            data["dns"]["final"] = json!(if matches!(self.routing, Routing::BlockedOnly) { "dns-direct" } else { "dns-vpn" });
+            data["dns"]["rules"] = json!(dns_rules);
+        } else if !self.doh.is_empty() {
+            data["dns"]["servers"] =
+                json!([{"type":"local","tag":"dns-direct"}, Self::doh_server(&self.doh)?]);
             data["dns"]["final"] = json!("dns-vpn");
             data["dns"]["rules"] =
                 json!([{"domain_suffix":["vvvion.space"],"server":"dns-direct"}]);
@@ -214,5 +235,47 @@ impl Settings {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tun_dns_matches_domain_routing() {
+        for (routing, expected_final, regional_rules) in [
+            (Routing::All, "dns-vpn", vec![]),
+            (Routing::RegionalDirect, "dns-vpn", vec![
+                json!({"domain_suffix":["ru", "xn--p1ai", "kz"],"server":"dns-direct"}),
+                json!({"rule_set":["geosite-category-ru"],"server":"dns-direct"}),
+            ]),
+            (Routing::BlockedOnly, "dns-direct", vec![
+                json!({"rule_set":["geosite-ru-blocked"],"server":"dns-vpn"}),
+            ]),
+        ] {
+            let settings = Settings {
+                capture: Capture::Tun, routing, block: "blocked.example".into(),
+                direct: "direct.example".into(), proxy: "proxy.example".into(), ..Settings::default()
+            };
+            let mut config = json!({});
+            settings.configure(&mut config, Path::new("vpn-rules")).unwrap();
+            let mut expected_rules = vec![
+                json!({"domain_suffix":["vvvion.space"],"server":"dns-direct"}),
+                json!({"domain_suffix":["blocked.example"],"action":"reject"}),
+                json!({"domain_suffix":["direct.example"],"server":"dns-direct"}),
+                json!({"domain_suffix":["proxy.example"],"server":"dns-vpn"}),
+            ];
+            expected_rules.extend(regional_rules);
+            assert_eq!(config["dns"], json!({
+                "servers":[
+                    {"type":"local","tag":"dns-direct"},
+                    {"type":"https","tag":"dns-vpn","server":"1.1.1.1","server_port":443,
+                     "path":"/dns-query","domain_resolver":"dns-direct","detour":"proxy"}
+                ],
+                "final":expected_final,
+                "rules":expected_rules
+            }));
+        }
     }
 }
