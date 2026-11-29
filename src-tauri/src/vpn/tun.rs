@@ -2,13 +2,20 @@
 //! The only argument is the pipe name; the config is a JSON message.
 
 use super::{Failure, Result};
-use serde::Deserialize;
 use serde_json::Value;
-use std::fs::File;
-use std::io::{Read, Write};
 use std::path::Path;
+use vvvion_vpn_helper::install_blocks_tun;
+
+#[cfg(windows)]
+use serde::Deserialize;
+#[cfg(windows)]
+use std::fs::File;
+#[cfg(windows)]
+use std::io::{Read, Write};
+#[cfg(windows)]
 use std::time::{Duration, Instant};
-use vvvion_vpn_helper::{install_blocks_tun, valid_pipe_name, MAX_MESSAGE};
+#[cfg(windows)]
+use vvvion_vpn_helper::{valid_pipe_name, MAX_MESSAGE};
 
 #[cfg(windows)]
 pub struct Helper {
