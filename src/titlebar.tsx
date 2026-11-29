@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, on, type WindowAction, type WindowInfo } from "./api";
 import "./titlebar.css";
+import { useUpdateStatus, updateBytes, updateLabel } from "./update-status";
 
 // Windows 11 caption glyphs as 10×10 SVG (crisp at any DPI, no font dependency)
 function Glyph({ d }: { d: string }) {
@@ -28,6 +29,7 @@ function applyTheme(theme: string | undefined) {
 type Edge = "North" | "NorthWest" | "NorthEast";
 
 function Titlebar() {
+  const { progress, ready } = useUpdateStatus();
   const [w, setW] = useState<WindowInfo>({ maximized: false, fullscreen: false, focused: true, theme: "system" });
 
   useEffect(() => {
@@ -71,6 +73,12 @@ function Titlebar() {
       <div className="tb-drag" data-tauri-drag-region="deep">
         <span className="tb-title">VVVion Space</span>
       </div>
+      {(progress || ready) && (
+        <button className="tb-update" onClick={act("showUpdates")}>
+          {progress ? updateLabel(progress) : `Обновление ${ready?.version} готово`}
+          {progress?.phase === "downloading" && <span> · {updateBytes(progress.bytesPerSecond)}/с</span>}
+        </button>
+      )}
       <div className="tb-buttons">
         <button className="tb-btn" title="Во весь экран (F11)" aria-label="Во весь экран" onClick={act("toggleFullscreen")}>
           {GLYPH.fullscreen}

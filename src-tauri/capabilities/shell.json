@@ -33,6 +33,7 @@
     "allow-app-check-update",
     "allow-app-install-update",
     "allow-app-update-ready",
+    "allow-app-update-progress",
     "allow-app-quit",
     "allow-app-pick-folder",
     "allow-site-go",

@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tray",
+  "description": "Bundled tray menu and read-only updater status",
+  "windows": [],
+  "webviews": ["tray"],
+  "local": true,
+  "permissions": ["core:event:default", "allow-tray-action", "allow-app-update-ready", "allow-app-update-progress"]
+}

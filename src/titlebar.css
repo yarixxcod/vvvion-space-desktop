@@ -46,3 +46,19 @@ body {
 .tb-resize.n { left: 8px; right: 8px; height: 4px; cursor: n-resize; }
 .tb-resize.nw { left: 0; width: 8px; height: 6px; cursor: nw-resize; }
 .tb-resize.ne { right: 0; width: 8px; height: 6px; cursor: ne-resize; }
+
+.tb-update {
+  align-self: center;
+  margin-inline: 6px;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--tb-hover);
+  color: var(--tb-fg);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tb-update:hover { border-color: var(--tb-muted); }
+@media (max-width: 560px) { .tb-update span { display: none; } }

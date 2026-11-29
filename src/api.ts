@@ -143,6 +143,14 @@ export interface MediaState {
   artist: string;
 }
 
+export interface UpdateProgress {
+  version: string;
+  phase: "downloading" | "verifying" | "failed";
+  downloaded: number;
+  total: number | null;
+  bytesPerSecond: number;
+}
+
 export interface UpdateInfo {
   version: string;
   notes: string | null;
@@ -191,6 +199,7 @@ export interface VpnSnapshot {
 
 export const api = {
   vpnSettings: () => invoke<VpnSettings>("vpn_settings"),
+  vpnSetCapture: (capture: VpnSettings["capture"]) => invoke<void>("vpn_save_settings", { capture }),
   vpnSaveSettings: (settings: VpnSettings) => invoke<void>("vpn_save_settings", { settings }),
   vpnAccountStatus: () => invoke<VpnAccountStatus>("vpn_account_status"),
   vpnSyncAccount: () => invoke<void>("vpn_sync_account"),
@@ -213,6 +222,7 @@ export const api = {
   setAppSettings: (settings: AppSettings) => invoke<AppSettings>("app_settings_set", { settings }),
   checkUpdate: () => invoke<UpdateInfo | null>("app_check_update"),
   installUpdate: () => invoke<void>("app_install_update"),
+  updateProgress: () => invoke<UpdateProgress | null>("app_update_progress"),
   updateReady: () => invoke<UpdateInfo | null>("app_update_ready"),
   quit: () => invoke<void>("app_quit"),
   pickFolder: (start?: string) => invoke<string | null>("app_pick_folder", { start: start || null }),
@@ -266,4 +276,4 @@ export interface WindowInfo {
   theme: "system" | "light" | "dark" | string;
 }
 
-export type WindowAction = "minimize" | "toggleMaximize" | "toggleFullscreen" | "exitFullscreen" | "close";
+export type WindowAction = "showUpdates" | "minimize" | "toggleMaximize" | "toggleFullscreen" | "exitFullscreen" | "close";

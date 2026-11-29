@@ -45,21 +45,32 @@ pub fn install_blocks_tun(path: &Path) -> bool {
     let assets = [path.to_path_buf(), folder.join("sing-box.exe"), folder.join("vvvion-space-desktop.exe"), rules.clone()];
     assets.iter().any(|asset| {
         let Ok(canonical) = asset.canonicalize() else { return true };
-        asset.ancestors().any(users_can_write) || canonical.ancestors().any(users_can_write)
+        users_can_write(asset, true) || users_can_write(&canonical, true)
+            || asset.ancestors().skip(1).any(|parent| users_can_write(parent, false))
+            || canonical.ancestors().skip(1).any(|parent| users_can_write(parent, false))
     }) || rule_tags().iter().any(|tag| {
         let rule = rules.join(format!("{tag}.srs"));
         let Ok(canonical) = rule.canonicalize() else { return true };
-        users_can_write(&rule) || canonical.ancestors().any(users_can_write)
+        users_can_write(&rule, true) || users_can_write(&canonical, true)
+            || canonical.ancestors().skip(1).any(|parent| users_can_write(parent, false))
     })
 }
 
+fn unsafe_access_mask(asset: bool) -> u32 {
+    // On ancestors, creating another file or subdirectory does not let a user
+    // replace the existing child. Deleting children or changing ACLs does.
+    const DELETE_OR_CONTROL: u32 = 0x40 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000;
+    const WRITE_CONTENT: u32 = 0x2 | 0x4 | 0x10 | 0x100 | 0x4000_0000;
+    DELETE_OR_CONTROL | if asset { WRITE_CONTENT } else { 0 }
+}
+
 #[cfg(not(windows))]
-fn users_can_write(_path: &Path) -> bool {
-    true
+fn users_can_write(_path: &Path, asset: bool) -> bool {
+    unsafe_access_mask(asset) != 0
 }
 
 #[cfg(windows)]
-fn users_can_write(path: &Path) -> bool {
+fn users_can_write(path: &Path, asset: bool) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Security::{
         CreateWellKnownSid, EqualSid, GetAce, GetAclInformation, GetFileSecurityW, GetSecurityDescriptorDacl,
@@ -73,7 +84,7 @@ fn users_can_write(path: &Path) -> bool {
         if needed == 0 || needed > 1024 * 1024 {
             return true;
         }
-        let mut sd = vec![0_u8; needed as usize];
+        let mut sd = vec![0_u32; (needed as usize).div_ceil(4)];
         if GetFileSecurityW(wide.as_ptr(), DACL_SECURITY_INFORMATION, sd.as_mut_ptr().cast(), needed, &mut needed) == 0 {
             return true;
         }
@@ -100,7 +111,7 @@ fn users_can_write(path: &Path) -> bool {
                 return true;
             }
         }
-        const WRITE: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000;
+        let write = unsafe_access_mask(asset);
         for index in 0..info.AceCount {
             let mut ace = std::ptr::null_mut();
             if GetAce(acl, index, &mut ace) == 0 || ace.is_null() {
@@ -116,7 +127,7 @@ fn users_can_write(path: &Path) -> bool {
                 _ => continue,
             }
             let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
-            if (allowed.Mask & WRITE) == 0 {
+            if (allowed.Mask & write) == 0 {
                 continue;
             }
             let sid = (ace as *const u8).add(std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart)) as PSID;
@@ -303,6 +314,14 @@ mod tests {
             "dns":{"final":"dns-direct","servers":[{"type":"local","tag":"dns-direct"}]},
             "experimental":{"clash_api":{"external_controller":"127.0.0.1:9","secret":"x"}}
         }}"#.into()
+    }
+
+    #[test]
+    fn ancestor_may_create_siblings_but_cannot_delete_children() {
+        assert_eq!(unsafe_access_mask(false) & (0x2 | 0x4), 0);
+        assert_ne!(unsafe_access_mask(true) & (0x2 | 0x4), 0);
+        assert_ne!(unsafe_access_mask(false) & 0x40, 0);
+        assert_ne!(unsafe_access_mask(false) & 0x4_0000, 0);
     }
 
     #[test]

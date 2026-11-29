@@ -247,12 +247,26 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
   const activeProfile = profiles.find((p) => activeTag.startsWith(`n-${p.id}-`)) ?? profiles[0];
   const activeNode = activeProfile?.nodes.find((_, index) => tag(activeProfile.id, index) === activeTag);
   function connectVpn() {
-    if ((preferences?.capture ?? "systemProxy") === "tun") setAsking(true);
+    if (!preferences) return;
+    if (preferences.capture === "tun") setAsking(true);
     void run(async () => update(await api.vpnConnect(selected))).finally(() => setAsking(false));
   }
 
   const mode = modeCopy(status, preferences?.capture);
   const traffic = snapshot?.traffic;
+
+  function setCapture(capture: VpnSettings["capture"]) {
+    if (!preferences || capture === preferences.capture || actionInFlight.current) return;
+    setAsking(capture === "tun" && (status.connected || status.reconnecting));
+    void run(async () => {
+      try {
+        await api.vpnSetCapture(capture);
+      } finally {
+        const saved = await api.vpnSettings();
+        setPreferences((current) => current && { ...current, capture: saved.capture });
+      }
+    }).finally(() => setAsking(false));
+  }
 
   function changeSetting<K extends keyof VpnSettings>(key: K, value: VpnSettings[K]) {
     setPreferences((current) => current ? { ...current, [key]: value } : current);
@@ -317,7 +331,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
     <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-tab-${tab}`}>
       {tab === 0 && <div className="vpn-dashboard">
         <section className="vpn-card vpn-connect">
-          <button className={`vpn-power ${status.connected ? "is-connected" : ""} ${status.error && !status.connected ? "is-error" : ""}`} disabled={busy || (!status.connected && !status.reconnecting && !available.length)}
+          <button className={`vpn-power ${status.connected ? "is-connected" : ""} ${status.error && !status.connected ? "is-error" : ""}`} disabled={busy || !preferences || (!status.connected && !status.reconnecting && !available.length)}
             aria-label={status.connected || status.reconnecting ? "Отключить VPN" : "Подключить VPN"}
             onClick={() => { status.connected || status.reconnecting ? void run(async () => update(await api.vpnDisconnect())) : connectVpn(); }}>
             <Icon name="power" />
@@ -424,10 +438,10 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
       {tab === 3 && <div className="vpn-settings">
         {preferences && <Group title="Режим захвата">
           <Item label="Что идёт через VPN" hint={preferences.capture === "tun"
-            ? "Весь трафик приложений, включая UDP и торренты. Windows запросит права администратора на одну сессию. Нужна установка для всех пользователей. VirtualBox может потерять сеть, пока TUN включён. Входящие подключения к торрентам через VPN обычно недоступны. Сайт VVVion остаётся напрямую."
+            ? "Весь трафик приложений, включая UDP и торренты. Windows запросит права администратора на одну сессию. Режим сохраняется сразу. Запрос прав появляется при подключении. VirtualBox может потерять сеть, пока TUN включён. Входящие подключения к торрентам через VPN обычно недоступны. Сайт VVVion остаётся напрямую."
             : "По умолчанию. Браузеры и программы, которые используют системный прокси. Торренты и остальные приложения могут идти напрямую. Входящие подключения торрентов через VPN недоступны. Права администратора не нужны."}>
             {(ids) => <Segmented value={preferences.capture} options={captureOptions} labelledBy={ids.label}
-              onChange={(value) => changeSetting("capture", value)} />}
+              onChange={setCapture} disabled={busy} />}
           </Item>
         </Group>}
         <Group title="Системный прокси Windows">
