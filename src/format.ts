@@ -12,7 +12,7 @@ export function bytes(n: number | null | undefined): string {
   return `${v.toFixed(v >= 100 ? 0 : 1)} ${UNITS[i]}`;
 }
 
-export const speed = (bps: number) => (bps > 0 ? `${bytes(bps)}/с` : "0");
+export const speed = (bps: number) => `${bytes(Number.isFinite(bps) ? Math.max(0, bps) : 0)}/с`;
 
 export function eta(secs: number | null | undefined): string {
   if (secs == null || !Number.isFinite(secs)) return "∞";

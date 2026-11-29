@@ -45,7 +45,7 @@ export function DetailsDrawer({ id, onClose }: { id: number; onClose: () => void
             <h2 title={d.name}>{d.name}</h2>
             <p className="muted small">{STATUS_LABEL[d.status]}</p>
           </div>
-          <button className="icon-btn" onClick={onClose} title="Закрыть">
+          <button className="icon-btn" onClick={onClose} title="Закрыть" aria-label="Закрыть">
             <Icon name="close" />
           </button>
         </header>

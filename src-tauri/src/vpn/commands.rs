@@ -24,10 +24,10 @@ pub(super) fn emit(app: &AppHandle, status: &Status) {
 pub async fn vpn_account_status(
     app: AppHandle,
     webview: Webview,
-) -> CmdResult<super::account::SyncState> {
+) -> CmdResult<super::account::AccountView> {
     let state = app.state::<AppState>();
     let vpn = service(&webview, &state).await?.lock().await;
-    Ok(vpn.account_state)
+    Ok(vpn.account_view())
 }
 
 #[tauri::command]
@@ -181,11 +181,21 @@ pub async fn vpn_save_settings(
     settings: vvvion_vpn::Settings,
 ) -> CmdResult<()> {
     let state = app.state::<AppState>();
-    service(&webview, &state)
-        .await?
-        .lock()
-        .await
-        .set_settings(settings)?;
+    let mut vpn = service(&webview, &state).await?.lock().await;
+    let was = vpn.session.is_some();
+    let switch = was && settings.capture != vpn.settings.capture;
+    if was && !switch {
+        return Err(Failure("Отключите VPN для изменения настроек").into());
+    }
+    if switch {
+        vpn.disconnect()?;
+    }
+    vpn.set_settings(settings)?;
+    if switch {
+        let selected = vpn.selected.clone();
+        let status = vpn.connect(selected).await?;
+        emit(&app, &status);
+    }
     Ok(())
 }
 
@@ -252,6 +262,12 @@ pub fn watch(app: &AppHandle) {
             }
             for (title, message) in vpn.subscription_notices() {
                 crate::notify(&app, title, message);
+            }
+            let port = vpn.socks_port();
+            let captured = vpn.captures_all();
+            drop(vpn);
+            if let Some(engine) = state.engine.get() {
+                let _ = engine.set_vpn_socks(port, captured).await;
             }
         }
     });

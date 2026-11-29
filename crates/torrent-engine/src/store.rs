@@ -26,6 +26,10 @@ pub struct TorrentMeta {
     pub high_priority: Vec<usize>,
     pub trackers: Vec<String>,
     pub error_notified: bool,
+    /// Paused because "Торренты через VPN" is on and VPN is not connected.
+    pub vpn_held: bool,
+    /// Risky files in this torrent already received a Zone.Identifier stream.
+    pub motw_marked: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

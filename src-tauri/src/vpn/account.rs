@@ -52,7 +52,10 @@ impl SyncRequest {
 #[serde(tag = "state", rename_all = "camelCase")]
 pub(crate) enum Response {
     Guest,
-    Unavailable,
+    Unavailable {
+        #[serde(default)]
+        reason: Option<String>,
+    },
     None,
     Plan {
         token: Option<String>,
@@ -60,6 +63,17 @@ pub(crate) enum Response {
         blocked: bool,
         quota: Quota,
     },
+}
+
+pub fn reason_text(reason: &str) -> &'static str {
+    match reason {
+        "no_chunk" => "Не найден модуль синхронизации сайта. Сайт мог обновиться — вставьте ссылку подписки вручную.",
+        "rpc_mismatch" => "Сайт изменил формат синхронизации. Вставьте ссылку подписки вручную.",
+        "unauthorized" => "Сессия сайта истекла. Войдите снова или вставьте ссылку подписки.",
+        "network" => "Нет связи с сайтом. Проверьте интернет или вставьте ссылку подписки.",
+        "bad_payload" => "Сайт вернул неожиданный ответ. Вставьте ссылку подписки вручную.",
+        _ => "Не удалось обновить данные подписки. Вставьте ссылку подписки вручную.",
+    }
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -74,6 +88,13 @@ pub enum SyncState {
     Blocked,
     Expired,
     Exhausted,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    pub state: SyncState,
+    pub message: Option<&'static str>,
 }
 
 pub(crate) fn request(app: &AppHandle) -> Result<()> {
@@ -115,12 +136,13 @@ pub(crate) async fn receive(
         .await?;
     let mut vpn = mutex.lock().await;
     let result = vpn.sync_account(response).await;
-    if result.is_err() {
+    if result.is_err() && vpn.account_detail.is_none() {
         vpn.account_state = SyncState::Unavailable;
+        vpn.account_detail = Some(reason_text("network"));
     }
     emit(app, &vpn.status());
     let _ = app.emit_to("shell", "vpn-profiles", vpn.list());
-    let _ = app.emit_to("shell", "vpn-account-state", vpn.account_state);
+    let _ = app.emit_to("shell", "vpn-account-state", vpn.account_view());
     result
 }
 
@@ -150,14 +172,17 @@ impl Service {
         let (token, active, blocked, quota) = match response {
             Response::Guest => {
                 self.account_state = SyncState::Guest;
+                self.account_detail = None;
                 return self.forget_account();
             }
             Response::None => {
                 self.account_state = SyncState::Empty;
+                self.account_detail = None;
                 return self.forget_account();
             }
-            Response::Unavailable => {
+            Response::Unavailable { reason } => {
                 self.account_state = SyncState::Unavailable;
+                self.account_detail = Some(reason_text(reason.as_deref().unwrap_or("network")));
                 return Ok(());
             }
             Response::Plan {
@@ -237,6 +262,7 @@ impl Service {
         } else {
             SyncState::Ready
         };
+        self.account_detail = None;
         Ok(())
     }
 }
@@ -256,5 +282,21 @@ mod tests {
         request.last_started = None;
         let second = request.begin().unwrap();
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn failure_reasons_stay_free_of_secrets_and_are_specific() {
+        for (code, needle) in [
+            ("no_chunk", "модуль"),
+            ("rpc_mismatch", "формат"),
+            ("unauthorized", "Сессия"),
+            ("network", "связи"),
+            ("bad_payload", "неожиданный"),
+            ("token-should-not-leak", "вручную"),
+        ] {
+            let text = reason_text(code);
+            assert!(text.contains(needle), "{code}: {text}");
+            assert!(!text.contains("token"));
+        }
     }
 }

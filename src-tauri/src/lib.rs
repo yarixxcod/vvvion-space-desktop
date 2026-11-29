@@ -240,10 +240,11 @@ pub fn quit(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         vpn::commands::shutdown(&app2).await;
         if autoupdate::automatic_enabled(&app2) && autoupdate::has_ready(&app2) {
-            // quitting is a good moment to apply a downloaded update (it restarts the app)
-            if let Err(e) = autoupdate::install_now(&app2).await {
-                tracing::warn!("update on quit failed: {e:#}");
-            }
+            notify(
+                &app2,
+                "Обновление скачано",
+                "При выходе оно не ставится. Откройте приложение и нажмите «Перезапустить».",
+            );
         }
         autoupdate::wait_for_install(&app2).await;
         let st = app2.state::<AppState>();
@@ -265,7 +266,9 @@ fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
         .on_navigation(move |url| match nav::decide(url) {
             NavDecision::Allow => true,
             NavDecision::External(u) => {
-                let _ = nav_app.opener().open_url(u.as_str(), None::<&str>);
+                if nav::external_open_allowed() {
+                    let _ = nav_app.opener().open_url(u.as_str(), None::<&str>);
+                }
                 false
             }
             NavDecision::Magnet(m) => {
@@ -276,13 +279,17 @@ fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
         })
         .on_new_window(move |url, _features| {
             match nav::decide(&url) {
-                NavDecision::Allow if nav::is_site(&url) => {
+                // Site and sign-in hosts stay inside the site webview. window.open
+                // during OAuth would otherwise lose the return path in an external browser.
+                NavDecision::Allow => {
                     if let Some(site) = win_app.get_webview("site") {
                         let _ = site.navigate(url);
                     }
                 }
-                NavDecision::Allow | NavDecision::External(_) => {
-                    let _ = win_app.opener().open_url(url.as_str(), None::<&str>);
+                NavDecision::External(u) => {
+                    if nav::external_open_allowed() {
+                        let _ = win_app.opener().open_url(u.as_str(), None::<&str>);
+                    }
                 }
                 NavDecision::Magnet(m) => handle_open(&win_app, OpenRequest::Magnet(m)),
                 NavDecision::Deny => {}
@@ -382,6 +389,10 @@ fn start_engine(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if std::env::args().any(|arg| arg == "--restore-proxy") {
+        // No window, no Tauri. Used by the NSIS pre-install and pre-uninstall hooks.
+        std::process::exit(vpn::restore_for_uninstall());
+    }
     tracing_subscriber::fmt()
         .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "warn,vvvion=info".into()))
         .init();

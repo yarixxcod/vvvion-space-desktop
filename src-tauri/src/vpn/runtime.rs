@@ -11,14 +11,19 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub struct Session {
-    child: Child,
+    child: Option<Child>,
+    helper: Option<super::tun::Helper>,
     #[cfg(windows)]
-    _job: std::os::windows::io::OwnedHandle,
+    _job: Option<std::os::windows::io::OwnedHandle>,
+    /// Held with write-sharing denied so the verified sing-box.exe cannot be
+    /// replaced between the hash check and process start.
+    _core_lock: Option<std::fs::File>,
     proxy_backup: Option<PathBuf>,
     pub client: Client,
     pub endpoint: String,
     secret: String,
     proxy_port: u16,
+    pub tun: bool,
     pub running_since: Instant,
     previous: Option<(Instant, u64, u64)>,
 }
@@ -36,14 +41,33 @@ pub struct Traffic {
     pub down: u64,
 }
 
-fn verified_binary() -> Result<PathBuf> {
+fn open_core(path: &Path) -> Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Read and delete may be shared; write may not. Held across the hash and CreateProcess.
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+        return std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(path)
+            .map_err(|_| Failure("Ядро VPN отсутствует в установке"));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err(Failure("Ядро VPN отсутствует в установке"))
+    }
+}
+
+fn verified_binary() -> Result<(PathBuf, std::fs::File)> {
     let executable =
         std::env::current_exe().map_err(|_| Failure("Не найден каталог приложения"))?;
     let binary = executable.with_file_name("sing-box.exe");
     let manifest: Manifest = serde_json::from_str(include_str!("../../sidecar/sing-box.lock.json"))
         .map_err(|_| Failure("Повреждён манифест VPN"))?;
-    let mut file =
-        std::fs::File::open(&binary).map_err(|_| Failure("Ядро VPN отсутствует в установке"))?;
+    let mut file = open_core(&binary)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 32 * 1024];
     loop {
@@ -60,7 +84,7 @@ fn verified_binary() -> Result<PathBuf> {
             "SHA-256 ядра VPN не совпадает. Переустановите приложение.",
         ));
     }
-    Ok(binary)
+    Ok((binary, file))
 }
 
 fn launch(binary: &Path, action: &str) -> Result<Child> {
@@ -132,7 +156,12 @@ impl Session {
         if !cfg!(windows) {
             return Err(Failure("Подключение VPN доступно в Windows"));
         }
-        let binary = verified_binary()?;
+        // This path is the loopback mixed inbound only. TUN is `start_tun`.
+        // Latency and diagnostics reuse `start` and must not open an adapter.
+        let mut proxy_settings = settings.clone();
+        proxy_settings.capture = vvvion_vpn::Capture::SystemProxy;
+        let settings = &proxy_settings;
+        let (binary, core_lock) = verified_binary()?;
         let mixed = TcpListener::bind(("127.0.0.1", 0))
             .map_err(|_| Failure("Нет локального порта для прокси"))?;
         let controller = TcpListener::bind(("127.0.0.1", 0))
@@ -178,19 +207,23 @@ impl Session {
             }
         };
         let session = Self {
-            child,
+            child: Some(child),
+            helper: None,
             #[cfg(windows)]
-            _job: job,
+            _job: Some(job),
             proxy_backup: backup.map(Path::to_owned),
+            _core_lock: Some(core_lock),
             client,
             endpoint: format!("http://127.0.0.1:{controller_port}"),
             secret,
             proxy_port,
+            tun: false,
             running_since: Instant::now(),
             previous: None,
         };
         let mut session = session;
-        send_config(&mut session.child, &bytes)?;
+        let child = session.child.as_mut().ok_or(Failure("Не удалось запустить ядро VPN"))?;
+        send_config(child, &bytes)?;
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
             if !session.alive() {
@@ -203,6 +236,12 @@ impl Session {
                 .await
                 .is_ok_and(|response| response.status().is_success())
             {
+                #[cfg(windows)]
+                if !platform::mixed_listener_is(session.child.as_ref().map(|child| child.id()).unwrap_or(0), proxy_port) {
+                    return Err(Failure(
+                        "Локальный порт прокси занят другим процессом. Системный прокси не изменён.",
+                    ));
+                }
                 if let Some(path) = backup {
                     platform::apply_proxy(path, proxy_port)
                         .map_err(|_| Failure("Не удалось включить системный прокси Windows"))?;
@@ -216,7 +255,10 @@ impl Session {
     }
 
     pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        if let Some(helper) = &self.helper {
+            return helper.alive();
+        }
+        self.child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
 
     pub fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
@@ -226,9 +268,14 @@ impl Session {
     }
 
     pub fn stop(&mut self) -> Result<()> {
-        if self.alive() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+        if let Some(helper) = &mut self.helper {
+            helper.stop();
+        }
+        if let Some(mut child) = self.child.take() {
+            if matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
         if let Some(path) = self.proxy_backup.take() {
             platform::restore_proxy(&path)
@@ -237,7 +284,67 @@ impl Session {
         Ok(())
     }
 
+    pub fn proxy_port(&self) -> u16 {
+        self.proxy_port
+    }
+
+    pub async fn start_tun(
+        profiles: &[vvvion_vpn::Profile],
+        selected: &str,
+        settings: &vvvion_vpn::Settings,
+    ) -> Result<Self> {
+        if !cfg!(windows) {
+            return Err(Failure("Режим TUN доступен только в Windows"));
+        }
+        let (binary, core_lock) = verified_binary()?;
+        let controller = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| Failure("Нет локального порта для управления VPN"))?;
+        let controller_port = controller.local_addr().map(|address| address.port()).map_err(|_| Failure("Не удалось получить локальный порт"))?;
+        let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let rules = binary.with_file_name("vpn-rules");
+        let config = vvvion_vpn::config(
+            profiles,
+            settings,
+            vvvion_vpn::SessionConfig { mixed: 0, controller: controller_port, secret: &secret, selected, rules_dir: &rules },
+        )
+        .map_err(Failure)?;
+        let bytes = serde_json::to_vec(&config).map_err(|_| Failure("Не удалось создать конфигурацию VPN"))?;
+        validate(&binary, &bytes).await?;
+        drop(controller);
+        let helper = super::tun::launch(&config).await?;
+        let session = Self {
+            child: None,
+            helper: Some(helper),
+            #[cfg(windows)]
+            _job: None,
+            proxy_backup: None,
+            _core_lock: Some(core_lock),
+            client: direct_client(8)?,
+            endpoint: format!("http://127.0.0.1:{controller_port}"),
+            secret,
+            proxy_port: 0,
+            tun: true,
+            running_since: Instant::now(),
+            previous: None,
+        };
+        let mut session = session;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            if !session.alive() {
+                return Err(Failure("Ядро VPN завершилось при запуске"));
+            }
+            if session.request(Method::GET, "version").timeout(Duration::from_millis(300)).send().await.is_ok_and(|response| response.status().is_success()) {
+                session.running_since = Instant::now();
+                return Ok(session);
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        Err(Failure("Ядро VPN не ответило при запуске"))
+    }
+
     pub fn probe_client(&self) -> Result<Client> {
+        if self.tun {
+            return direct_client(20);
+        }
         let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", self.proxy_port))
             .map_err(|_| Failure("Некорректный адрес локального прокси"))?;
         Client::builder()

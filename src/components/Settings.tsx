@@ -405,6 +405,13 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
               <Group title="Конфиденциальность">
                 <ToggleItem
                   icon="shield"
+                  label="Торренты через VPN"
+                  hint="В режиме системного прокси исходящие соединения идут через локальный SOCKS VPN. Если VPN выключен, загрузки ставятся на паузу и не идут напрямую. Входящие раздачи в этом режиме недоступны. В режиме TUN переключатель не используется: трафик уже забирает туннель."
+                  checked={tor.viaVpn}
+                  onChange={(v) => saveTor({ viaVpn: v })}
+                />
+                <ToggleItem
+                  icon="shield"
                   label="Приватный режим"
                   hint="Отключает DHT, локальный поиск пиров (LSD) и UPnP для всех торрентов. IP-адрес всё равно виден участникам раздачи. Приватные торренты их не используют всегда"
                   checked={tor.privacyMode}

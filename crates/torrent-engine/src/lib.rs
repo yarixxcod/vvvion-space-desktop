@@ -6,6 +6,8 @@
 //! engine is only reachable through Rust calls (Tauri commands in the desktop app).
 
 pub mod model;
+pub mod motw;
+pub mod network;
 pub mod sanitize;
 pub mod settings;
 pub mod store;
@@ -15,10 +17,11 @@ use bytes::Bytes;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::DhtPersistenceConfig;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerMode, ListenerOptions,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ConnectionOptions, DhtSessionConfig, ListenerMode, ListenerOptions,
     Magnet, Session, SessionOptions, SessionPersistenceConfig, TorrentStats, TorrentStatsState,
 };
 use model::*;
+use network::{net_policy, socks_url, NetPolicy};
 use parking_lot::Mutex;
 use settings::TorrentSettings;
 use std::collections::{HashMap, HashSet};
@@ -49,13 +52,13 @@ struct PreviewData {
 }
 
 pub struct Engine {
-    session: Arc<Session>,
+    inner: Mutex<Arc<Session>>,
+    policy: Mutex<NetPolicy>,
     data_dir: PathBuf,
     state: Mutex<PersistState>,
     previews: Mutex<HashMap<String, PreviewData>>,
     events: mpsc::UnboundedSender<EngineEvent>,
     preview_seq: AtomicU64,
-    dht_enabled: bool,
     applied_limits: Mutex<(u32, u32)>,
 }
 
@@ -84,8 +87,72 @@ pub fn free_space(path: &Path) -> Option<u64> {
     None
 }
 
+fn mark_completed_motw(h: &librqbit::ManagedTorrent) {
+    let folder = h.output_folder().to_path_buf();
+    let _ = h.with_metadata(|meta| {
+        for file in &meta.file_infos {
+            if file.attrs.padding || !sanitize::is_risky(&file.relative_filename) {
+                continue;
+            }
+            let _ = motw::mark(&folder.join(&file.relative_filename));
+        }
+    });
+}
+
 fn hash_of(h: &librqbit::ManagedTorrent) -> String {
     h.info_hash().as_string()
+}
+
+fn build_options(data_dir: &Path, settings: &TorrentSettings, policy: NetPolicy, dl: u32, ul: u32) -> SessionOptions {
+    let proxied = network::proxies_traffic(policy);
+    let dht = if settings.privacy_mode || proxied {
+        None
+    } else {
+        Some(DhtSessionConfig {
+            bootstrap_addrs: None,
+            port: None,
+            persistence: Some(DhtPersistenceConfig {
+                dump_interval: None,
+                config_filename: Some(data_dir.join("dht.json")),
+            }),
+        })
+    };
+    // librqbit binds [::] with request_dualstack, which clears IPV6_V6ONLY.
+    // A separate IPv4 socket is not required for 127.0.0.1 to reach that port.
+    let listen = if proxied {
+        None
+    } else {
+        Some(ListenerOptions {
+            mode: if settings.enable_utp { ListenerMode::TcpAndUtp } else { ListenerMode::TcpOnly },
+            listen_addr: SocketAddr::from((Ipv6Addr::UNSPECIFIED, settings.listen_port)),
+            enable_upnp_port_forwarding: settings.enable_upnp && !settings.privacy_mode,
+            ..Default::default()
+        })
+    };
+    SessionOptions {
+        dht,
+        fastresume: true,
+        persistence: Some(SessionPersistenceConfig::Json { folder: Some(data_dir.join("session")) }),
+        listen,
+        connect: socks_url(policy).map(|proxy_url| ConnectionOptions {
+            proxy_url: Some(proxy_url),
+            enable_tcp: true,
+            peer_opts: None,
+        }),
+        concurrent_init_limit: Some(2),
+        ratelimits: librqbit::limits::LimitsConfig { download_bps: kib(dl), upload_bps: kib(ul) },
+        peer_limit: Some(settings.peer_limit as usize),
+        disable_local_service_discovery: settings.privacy_mode || proxied,
+        ..Default::default()
+    }
+}
+
+async fn open_session(data_dir: &Path, settings: &TorrentSettings, policy: NetPolicy) -> Result<Arc<Session>> {
+    let (dl, ul) = settings.effective_limits(local_hour());
+    std::fs::create_dir_all(&settings.download_dir).ok();
+    Session::new_with_opts(settings.download_dir.clone(), build_options(data_dir, settings, policy, dl, ul))
+        .await
+        .context("не удалось запустить торрент-движок")
 }
 
 impl Engine {
@@ -101,55 +168,25 @@ impl Engine {
             state.settings.download_dir = default_download_dir.clone();
         }
         state.version = 1;
-        let s = state.settings.clone();
-        let hour = local_hour();
-        let (dl, ul) = s.effective_limits(hour);
-
-        let dht = if s.privacy_mode {
-            None
-        } else {
-            Some(DhtSessionConfig {
-                bootstrap_addrs: None,
-                port: None,
-                persistence: Some(DhtPersistenceConfig {
-                    dump_interval: None,
-                    config_filename: Some(data_dir.join("dht.json")),
-                }),
-            })
-        };
-        let dht_enabled = dht.is_some();
-        let opts = SessionOptions {
-            dht,
-            fastresume: true,
-            persistence: Some(SessionPersistenceConfig::Json { folder: Some(data_dir.join("session")) }),
-            listen: Some(ListenerOptions {
-                mode: if s.enable_utp { ListenerMode::TcpAndUtp } else { ListenerMode::TcpOnly },
-                listen_addr: SocketAddr::from((Ipv6Addr::UNSPECIFIED, s.listen_port)),
-                enable_upnp_port_forwarding: s.enable_upnp && !s.privacy_mode,
-                ..Default::default()
-            }),
-            concurrent_init_limit: Some(2),
-            ratelimits: librqbit::limits::LimitsConfig { download_bps: kib(dl), upload_bps: kib(ul) },
-            peer_limit: Some(s.peer_limit as usize),
-            disable_local_service_discovery: s.privacy_mode,
-            ..Default::default()
-        };
-        std::fs::create_dir_all(&s.download_dir).ok();
-        let session = Session::new_with_opts(s.download_dir.clone(), opts)
-            .await
-            .context("не удалось запустить торрент-движок")?;
+        let settings = state.settings.clone();
+        let policy = net_policy(settings.via_vpn, None);
+        let (dl, ul) = settings.effective_limits(local_hour());
+        let session = open_session(&data_dir, &settings, policy).await?;
         let (tx, rx) = mpsc::unbounded_channel();
         let engine = Arc::new(Engine {
-            session,
+            inner: Mutex::new(session),
+            policy: Mutex::new(policy),
             data_dir,
             state: Mutex::new(state),
             previews: Mutex::new(HashMap::new()),
             events: tx,
             preview_seq: AtomicU64::new(1),
-            dht_enabled,
             applied_limits: Mutex::new((dl, ul)),
         });
         engine.adopt_unknown();
+        if matches!(policy, NetPolicy::Hold) {
+            engine.hold_torrents().await;
+        }
         let weak = Arc::downgrade(&engine);
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -167,8 +204,82 @@ impl Engine {
         Ok((engine, rx))
     }
 
-    pub fn session(&self) -> &Arc<Session> {
-        &self.session
+    pub fn session(&self) -> Arc<Session> {
+        self.inner.lock().clone()
+    }
+
+    /// Point torrent traffic at the VPN SOCKS port, or pause it if VPN is off.
+    /// `port` is ignored unless the "Торренты через VPN" setting is on.
+    /// When TUN already captures every socket, stay on a direct session:
+    /// do not wrap packets in SOCKS and do not pause them.
+    pub async fn set_vpn_socks(&self, port: Option<u16>, captured_by_tun: bool) -> Result<()> {
+        let policy = if captured_by_tun {
+            NetPolicy::Direct
+        } else {
+            net_policy(self.settings().via_vpn, port)
+        };
+        if *self.policy.lock() == policy {
+            if matches!(policy, NetPolicy::Hold) {
+                self.hold_torrents().await;
+            }
+            return Ok(());
+        }
+        match policy {
+            NetPolicy::Hold => {
+                self.hold_torrents().await;
+                self.restart_session(NetPolicy::Hold).await?;
+            }
+            NetPolicy::Direct | NetPolicy::Socks(_) => {
+                self.restart_session(policy).await?;
+                self.release_held().await;
+            }
+        }
+        Ok(())
+    }
+
+    async fn restart_session(&self, policy: NetPolicy) -> Result<()> {
+        let old = self.session();
+        old.stop().await;
+        let settings = self.settings();
+        let session = open_session(&self.data_dir, &settings, policy).await?;
+        *self.inner.lock() = session;
+        *self.policy.lock() = policy;
+        self.adopt_unknown();
+        Ok(())
+    }
+
+    async fn hold_torrents(&self) {
+        let handles = self.handles();
+        for handle in &handles {
+            let key = hash_of(handle);
+            let already = self.state.lock().torrents.get(&key).is_some_and(|meta| meta.user_paused || meta.vpn_held);
+            if already {
+                continue;
+            }
+            self.with_meta(&key, |meta| meta.vpn_held = true);
+            let _ = self.session().pause(handle).await;
+        }
+        self.persist();
+    }
+
+    async fn release_held(&self) {
+        let handles = self.handles();
+        for handle in handles {
+            let key = hash_of(&handle);
+            let release = {
+                let mut state = self.state.lock();
+                let Some(meta) = state.torrents.get_mut(&key) else { continue };
+                if !meta.vpn_held {
+                    continue;
+                }
+                meta.vpn_held = false;
+                !meta.user_paused
+            };
+            if release {
+                let _ = self.session().unpause(&handle).await;
+            }
+        }
+        self.persist();
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -193,11 +304,11 @@ impl Engine {
     }
 
     fn handles(&self) -> Vec<Arc<librqbit::ManagedTorrent>> {
-        self.session.with_torrents(|it| it.map(|(_, h)| h.clone()).collect())
+        self.session().with_torrents(|it| it.map(|(_, h)| h.clone()).collect())
     }
 
     fn handle(&self, id: usize) -> Result<Arc<librqbit::ManagedTorrent>> {
-        self.session.get(TorrentIdOrHash::Id(id)).context("торрент не найден")
+        self.session().get(TorrentIdOrHash::Id(id)).context("торрент не найден")
     }
 
     pub fn persist(&self) {
@@ -232,8 +343,8 @@ impl Engine {
         let (dl, ul) = self.state.lock().settings.effective_limits(local_hour());
         let mut applied = self.applied_limits.lock();
         if force || *applied != (dl, ul) {
-            self.session.ratelimits.set_download_bps(kib(dl));
-            self.session.ratelimits.set_upload_bps(kib(ul));
+            self.session().ratelimits.set_download_bps(kib(dl));
+            self.session().ratelimits.set_upload_bps(kib(ul));
             *applied = (dl, ul);
         }
     }
@@ -292,7 +403,8 @@ impl Engine {
         trackers: Vec<String>,
         magnet_name: Option<String>,
     ) -> Result<TorrentPreview> {
-        let fut = self.session.add_torrent(add, Some(AddTorrentOptions { list_only: true, ..Default::default() }));
+        let session = self.session();
+        let fut = session.add_torrent(add, Some(AddTorrentOptions { list_only: true, ..Default::default() }));
         let resp = tokio::time::timeout(METADATA_TIMEOUT, fut)
             .await
             .map_err(|_| anyhow::anyhow!("не удалось получить метаданные за 2 минуты: нет пиров или трекеров"))?
@@ -411,7 +523,8 @@ impl Engine {
             let st = self.state.lock();
             (self.active_download_count_locked(&st) >= st.settings.max_active_downloads as usize && st.settings.max_active_downloads > 0, st.settings.clone())
         };
-        let paused = req.start_paused || queue_full;
+        let held = matches!(*self.policy.lock(), NetPolicy::Hold);
+        let paused = req.start_paused || queue_full || held;
         let opts = AddTorrentOptions {
             paused,
             only_files: Some(first_phase.clone()),
@@ -422,7 +535,7 @@ impl Engine {
             initial_peers: if peers.is_empty() { None } else { Some(peers) },
             ..Default::default()
         };
-        let resp = self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await.context("не удалось добавить торрент")?;
+        let resp = self.session().add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await.context("не удалось добавить торрент")?;
         let handle = match resp {
             AddTorrentResponse::Added(_, h) => h,
             AddTorrentResponse::AlreadyManaged(..) => bail!("этот торрент уже есть в списке"),
@@ -440,7 +553,8 @@ impl Engine {
                     added_at: now(),
                     queue_pos: pos,
                     user_paused: req.start_paused,
-                    queued: !req.start_paused && queue_full,
+                    queued: !req.start_paused && queue_full && !held,
+                    vpn_held: held && !req.start_paused,
                     pending_selection: if first_phase.len() != selected.len() { Some(selected.clone()) } else { None },
                     high_priority: high,
                     trackers,
@@ -508,8 +622,8 @@ impl Engine {
             seeding: list.iter().filter(|t| t.status == TorrentStatus::Seeding).count(),
             download_bps: list.iter().map(|t| t.download_bps).sum(),
             upload_bps: list.iter().map(|t| t.upload_bps).sum(),
-            dht_enabled: self.dht_enabled,
-            listen_port: self.session.announce_port(),
+            dht_enabled: !network::proxies_traffic(*self.policy.lock()) && !settings.privacy_mode,
+            listen_port: self.session().announce_port(),
             effective_download_limit_kib: dl,
             effective_upload_limit_kib: ul,
             schedule_active: settings.schedule.is_active_at(local_hour()),
@@ -569,17 +683,21 @@ impl Engine {
         let h = self.handle(id)?;
         self.with_meta(&hash_of(&h), |m| {
             m.user_paused = true;
+            m.vpn_held = false;
             m.queued = false;
             m.force_seed = false;
         });
         if !h.is_paused() {
-            self.session.pause(&h).await.context("не удалось приостановить")?;
+            self.session().pause(&h).await.context("не удалось приостановить")?;
         }
         self.persist();
         Ok(())
     }
 
     pub async fn resume(&self, id: usize) -> Result<()> {
+        if matches!(*self.policy.lock(), NetPolicy::Hold) {
+            bail!("Торренты через VPN стоят на паузе, пока VPN не подключён");
+        }
         let h = self.handle(id)?;
         let finished = h.stats().finished;
         let (limit, active) = {
@@ -596,7 +714,7 @@ impl Engine {
             }
         });
         if !queue && h.is_paused() {
-            self.session.unpause(&h).await.context("не удалось продолжить")?;
+            self.session().unpause(&h).await.context("не удалось продолжить")?;
         }
         self.persist();
         Ok(())
@@ -607,7 +725,7 @@ impl Engine {
     pub async fn remove(&self, id: usize, delete_files: bool) -> Result<()> {
         let h = self.handle(id)?;
         let key = hash_of(&h);
-        self.session.delete(TorrentIdOrHash::Id(id), delete_files).await.context("не удалось удалить торрент")?;
+        self.session().delete(TorrentIdOrHash::Id(id), delete_files).await.context("не удалось удалить торрент")?;
         {
             let mut st = self.state.lock();
             st.torrents.remove(&key);
@@ -629,9 +747,9 @@ impl Engine {
         let only = h.only_files();
         let was_paused = h.is_paused();
         let meta = self.state.lock().torrents.get(&key).cloned().unwrap_or_default();
-        self.session.delete(TorrentIdOrHash::Id(id), false).await?;
+        self.session().delete(TorrentIdOrHash::Id(id), false).await?;
         let resp = self
-            .session
+            .session()
             .add_torrent(
                 AddTorrent::from_bytes(bytes),
                 Some(AddTorrentOptions {
@@ -673,7 +791,7 @@ impl Engine {
             m.notified = false;
         });
         let set: HashSet<usize> = first.into_iter().collect();
-        self.session.update_only_files(&h, &set).await.context("не удалось изменить выбор файлов")?;
+        self.session().update_only_files(&h, &set).await.context("не удалось изменить выбор файлов")?;
         self.persist();
         Ok(())
     }
@@ -717,7 +835,7 @@ impl Engine {
                 m.seeding_stopped = true;
             });
             if !h.is_paused() {
-                self.session.pause(&h).await?;
+                self.session().pause(&h).await?;
             }
             self.persist();
             Ok(())
@@ -727,7 +845,7 @@ impl Engine {
     /// Stops the engine and saves everything. Call before the process exits.
     pub async fn shutdown(&self) {
         self.persist();
-        self.session.stop().await;
+        self.session().stop().await;
     }
 
     // ---------------------------------------------------------------- tick
@@ -770,7 +888,7 @@ impl Engine {
                 // high-priority phase done -> download the rest
                 if let Some(rest) = meta.pending_selection.take() {
                     let set: HashSet<usize> = rest.into_iter().collect();
-                    if let Err(e) = self.session.update_only_files(h, &set).await {
+                    if let Err(e) = self.session().update_only_files(h, &set).await {
                         tracing::warn!("update_only_files failed: {e:#}");
                     }
                     if live {
@@ -780,6 +898,10 @@ impl Engine {
                 }
                 if meta.completed_at.is_none() {
                     meta.completed_at = Some(now());
+                }
+                if !meta.motw_marked {
+                    mark_completed_motw(h);
+                    meta.motw_marked = true;
                 }
                 if !meta.notified {
                     meta.notified = true;
@@ -799,13 +921,13 @@ impl Engine {
                         || (settings.seed_ratio_limit > 0.0 && ratio >= settings.seed_ratio_limit);
                     if stop {
                         meta.seeding_stopped = true;
-                        let _ = self.session.pause(h).await;
+                        let _ = self.session().pause(h).await;
                     }
                 }
                 continue;
             }
             // not finished
-            if meta.user_paused {
+            if meta.user_paused || meta.vpn_held {
                 continue;
             }
             let limit = settings.max_active_downloads as usize;
@@ -814,13 +936,13 @@ impl Engine {
                 active += 1;
                 if limit > 0 && active > limit && live {
                     meta.queued = true;
-                    let _ = self.session.pause(h).await;
+                    let _ = self.session().pause(h).await;
                     active -= 1;
                 }
             } else if matches!(stats.state, TorrentStatsState::Paused) && (meta.queued || !meta.user_paused) {
                 if limit == 0 || active < limit {
                     meta.queued = false;
-                    if self.session.unpause(h).await.is_ok() {
+                    if self.session().unpause(h).await.is_ok() {
                         active += 1;
                     }
                 } else {
@@ -835,6 +957,7 @@ impl Engine {
                 m.queued = meta.queued;
                 m.completed_at = meta.completed_at.or(m.completed_at);
                 m.notified |= meta.notified;
+                m.motw_marked |= meta.motw_marked;
                 m.error_notified = meta.error_notified;
                 if meta.seeding_stopped {
                     m.seeding_stopped = true;

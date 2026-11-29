@@ -52,7 +52,7 @@ export function AddDialog({ preview, onClose, onAdded }: { preview: TorrentPrevi
               {preview.fileCount} {preview.fileCount === 1 ? "файл" : "файлов"} · всего {bytes(preview.totalBytes)} · выбрано {bytes(need)}
             </p>
           </div>
-          <button className="icon-btn" onClick={onClose} title="Закрыть (Esc)">
+          <button className="icon-btn" onClick={onClose} title="Закрыть (Esc)" aria-label="Закрыть">
             <Icon name="close" />
           </button>
         </header>

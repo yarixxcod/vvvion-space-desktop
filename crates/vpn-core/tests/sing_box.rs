@@ -3,7 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use vvvion_vpn::{config, parse, Routing, SessionConfig, Settings};
+use vvvion_vpn::{config, parse, Capture, Routing, SessionConfig, Settings};
 
 fn binary() -> Option<PathBuf> {
     let configured = std::env::var_os("VVVION_TEST_SING_BOX").map(PathBuf::from);
@@ -84,6 +84,30 @@ fn validates_real_kernel_config() {
             assert!(start("check", &binary, &config).0.wait().unwrap().success());
         }
     }
+    let tun_settings = Settings {
+        routing: Routing::All,
+        fragment: false,
+        doh: "https://dns.quad9.net/dns-query".into(),
+        direct: "example.net 198.51.100.0/24".into(),
+        proxy: "example.org".into(),
+        block: "blocked.example".into(),
+        capture: Capture::Tun,
+        ..Settings::default()
+    };
+    let tun = config(
+        std::slice::from_ref(&profile),
+        &tun_settings,
+        SessionConfig {
+            mixed: 19820,
+            controller: 19821,
+            secret: "ci-test-secret",
+            selected: "auto",
+            rules_dir: &rules,
+        },
+    )
+    .unwrap();
+    assert_eq!(tun["inbounds"][0]["type"], "tun");
+    assert!(start("check", &binary, &tun).0.wait().unwrap().success());
 }
 
 fn request(port: u16, path: &str, streaming: bool) -> std::io::Result<String> {

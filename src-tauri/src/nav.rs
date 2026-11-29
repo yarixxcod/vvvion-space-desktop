@@ -121,17 +121,28 @@ impl VpnImport {
 }
 
 pub fn vpn_import_allowed() -> bool {
+    rate_limit(&IMPORT_TIMES, 3, 30)
+}
+
+/// At most 3 external browser opens per 10 seconds from the site webview.
+pub fn external_open_allowed() -> bool {
+    rate_limit(&EXTERNAL_TIMES, 3, 10)
+}
+
+fn rate_limit(slot: &parking_lot::Mutex<Vec<std::time::Instant>>, limit: usize, window_secs: u64) -> bool {
     use std::time::{Duration, Instant};
-    static TIMES: parking_lot::Mutex<Vec<Instant>> = parking_lot::const_mutex(Vec::new());
-    let mut times = TIMES.lock();
+    let mut times = slot.lock();
     let now = Instant::now();
-    times.retain(|time| now.duration_since(*time) < Duration::from_secs(30));
-    if times.len() >= 3 {
+    times.retain(|time| now.duration_since(*time) < Duration::from_secs(window_secs));
+    if times.len() >= limit {
         return false;
     }
     times.push(now);
     true
 }
+
+static IMPORT_TIMES: parking_lot::Mutex<Vec<std::time::Instant>> = parking_lot::const_mutex(Vec::new());
+static EXTERNAL_TIMES: parking_lot::Mutex<Vec<std::time::Instant>> = parking_lot::const_mutex(Vec::new());
 
 fn parse_vpn_import(url: &Url) -> Option<VpnImport> {
     if url.path() != "/import" || url.fragment().is_some() || !url.username().is_empty()
@@ -217,6 +228,21 @@ mod tests {
         assert!(!format!("{parsed:?}").contains(token));
         assert!(parse_args(["vvvion".into(), format!("{link}&url=other")]).is_empty());
         assert!(parse_args(["vvvion".into(), "vvvion://vpn/open?url=https://example.org".into()]).is_empty());
+    }
+
+    #[test]
+    fn external_opens_are_rate_limited() {
+        assert!(external_open_allowed());
+        assert!(external_open_allowed());
+        assert!(external_open_allowed());
+        assert!(!external_open_allowed());
+    }
+
+    #[test]
+    fn auth_hosts_are_in_app_not_external() {
+        assert_eq!(decide(&u("https://accounts.google.com/o/oauth2/v2/auth")), NavDecision::Allow);
+        assert_eq!(decide(&u("https://x.com/i/flow/login")), NavDecision::Allow);
+        assert!(matches!(decide(&u("https://example.com/out")), NavDecision::External(_)));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 mod links;
 mod settings;
 
-pub use settings::{Routing, Settings};
+pub use settings::{Capture, Routing, Settings};
 use std::path::Path;
 
 use base64::{engine::general_purpose as b64, Engine};
@@ -261,11 +261,41 @@ pub fn config(
         json!({"type":"direct","tag":"direct"}),
     ];
     outbounds.extend(nodes);
+    let inbound = if settings.capture == crate::settings::Capture::Tun {
+        json!({
+            "type": "tun",
+            "tag": "tun-in",
+            "interface_name": "VVVion",
+            "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+            "mtu": 1500,
+            "auto_route": true,
+            "strict_route": true,
+            "stack": "mixed",
+            "dns_mode": "hijack",
+            "route_exclude_address": [
+                "10.0.0.0/8",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "169.254.0.0/16",
+                "fc00::/7",
+                "fe80::/10",
+                "224.0.0.0/4",
+                "ff00::/8"
+            ]
+        })
+    } else {
+        json!({"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":mixed})
+    };
+    let mut route = json!({"default_domain_resolver":"dns-direct"});
+    if settings.capture == crate::settings::Capture::Tun {
+        // The node host must resolve outside the tunnel, or the core loops into itself.
+        route["auto_detect_interface"] = json!(true);
+    }
     let mut config = json!({
         "log":{"disabled":true},
-        "inbounds":[{"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":mixed}],
+        "inbounds":[inbound],
         "outbounds":outbounds,
-        "route":{"default_domain_resolver":"dns-direct"},
+        "route":route,
         "dns":{"servers":[{"type":"local","tag":"dns-direct"}],"final":"dns-direct"},
         "experimental":{"clash_api":{"external_controller":format!("127.0.0.1:{controller}"),"secret":secret}}
     });
@@ -326,5 +356,86 @@ mod tests {
         assert!(!serde_json::to_string(&p.view())
             .unwrap()
             .contains("00000000"));
+    }
+
+    fn fixture() -> Profile {
+        Profile {
+            id: "fixture".into(),
+            name: "Fixture".into(),
+            source: None,
+            quota: Quota::default(),
+            interval: 3600,
+            updated: 0,
+            nodes: vec![Node {
+                name: "n".into(),
+                kind: "vless".into(),
+                transport: "tcp".into(),
+                warning: None,
+                outbound: Some(json!({
+                    "type": "vless",
+                    "server": "example.org",
+                    "server_port": 443,
+                    "uuid": "00000000-0000-0000-0000-000000000001"
+                })),
+            }],
+        }
+    }
+
+    #[test]
+    fn tun_config_captures_both_stacks_and_keeps_lan_direct() {
+        let profile = fixture();
+        let settings = Settings { capture: Capture::Tun, routing: Routing::All, ..Settings::default() };
+        let rules = Path::new("rules");
+        let value = config(
+            std::slice::from_ref(&profile),
+            &settings,
+            SessionConfig { mixed: 1, controller: 2, secret: "s", selected: "auto", rules_dir: rules },
+        )
+        .unwrap();
+        let inbound = &value["inbounds"][0];
+        assert_eq!(inbound["type"], "tun");
+        assert_eq!(inbound["interface_name"], "VVVion");
+        assert_eq!(inbound["stack"], "mixed");
+        assert_eq!(inbound["strict_route"], true);
+        assert_eq!(inbound["auto_route"], true);
+        assert_eq!(inbound["dns_mode"], "hijack");
+        assert_eq!(inbound["mtu"], 1500);
+        let addresses = inbound["address"].as_array().unwrap();
+        assert!(addresses.iter().any(|a| a == "172.19.0.1/30"));
+        assert!(addresses.iter().any(|a| a == "fdfe:dcba:9876::1/126"));
+        let excluded = inbound["route_exclude_address"].to_string();
+        for prefix in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"] {
+            assert!(excluded.contains(prefix), "{prefix}");
+        }
+        assert_eq!(value["route"]["auto_detect_interface"], true);
+        assert_eq!(value["route"]["default_domain_resolver"], "dns-direct");
+        assert_eq!(value["route"]["final"], "proxy");
+        assert!(value["inbounds"].to_string().contains("tun"));
+        assert!(!value["inbounds"].to_string().contains("mixed-in"));
+        let text = value.to_string();
+        assert!(text.contains("vvvion.space"));
+        assert!(!text.contains("wintun.dll"));
+    }
+
+    #[test]
+    fn system_proxy_config_stays_on_loopback_mixed() {
+        let profile = fixture();
+        let settings = Settings { capture: Capture::SystemProxy, ..Settings::default() };
+        let value = config(
+            std::slice::from_ref(&profile),
+            &settings,
+            SessionConfig { mixed: 2080, controller: 9090, secret: "s", selected: "auto", rules_dir: Path::new("rules") },
+        )
+        .unwrap();
+        assert_eq!(value["inbounds"][0]["type"], "mixed");
+        assert_eq!(value["inbounds"][0]["listen"], "127.0.0.1");
+        assert_eq!(value["inbounds"][0]["listen_port"], 2080);
+        assert!(value["route"].get("auto_detect_interface").is_none());
+    }
+
+    #[test]
+    fn switching_capture_is_never_a_partial_overlap() {
+        assert_ne!(Capture::SystemProxy, Capture::Tun);
+        assert_eq!(Capture::default(), Capture::SystemProxy);
     }
 }
