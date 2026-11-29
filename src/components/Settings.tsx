@@ -92,11 +92,11 @@ function FolderItem({ icon = "folder", label, value, onChange }: { icon?: string
   );
 }
 
-export function Segmented<T extends string>({ value, options, onChange, labelledBy }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; labelledBy: string }) {
+export function Segmented<T extends string>({ value, options, onChange, labelledBy, disabled }: { value: T; disabled?: boolean; options: { value: T; label: string }[]; onChange: (v: T) => void; labelledBy: string }) {
   return (
     <span className="m3-segmented" role="radiogroup" aria-labelledby={labelledBy}>
       {options.map((o) => (
-        <button key={o.value} role="radio" aria-checked={value === o.value} className={value === o.value ? "sel" : ""} onClick={() => onChange(o.value)}>
+        <button key={o.value} disabled={disabled} role="radio" aria-checked={value === o.value} className={value === o.value ? "sel" : ""} onClick={() => onChange(o.value)}>
           {value === o.value && <Icon name="check" size={16} />}
           {o.label}
         </button>
@@ -128,14 +128,15 @@ const CATS: { id: Cat; label: string; icon: string; hint: string }[] = [
   { id: "about", label: "О приложении", icon: "info", hint: "Версия, клавиши" },
 ];
 
-export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: AppSettings | null; onAppSettings: (s: AppSettings) => void }) {
+export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, downloadActive }: { updatesRequested: number; downloadActive: boolean; appSettings: AppSettings | null; onAppSettings: (s: AppSettings) => void }) {
   const [app, setApp] = useState<AppSettings | null>(appSettings);
   const [tor, setTor] = useState<TorrentSettings | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null | undefined>(undefined);
   const [checking, setChecking] = useState(false);
   const [restart, setRestart] = useState(false);
-  const [cat, setCat] = useState<Cat>("look");
+  const [cat, setCat] = useState<Cat>(updatesRequested ? "updates" : "look");
+  useEffect(() => { if (updatesRequested) setCat("updates"); }, [updatesRequested]);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const themeId = useId();
 
@@ -333,7 +334,7 @@ export function SettingsPanel({ appSettings, onAppSettings }: { appSettings: App
               >
                 {() =>
                   update ? (
-                    <button className="m3-btn filled" onClick={() => void api.installUpdate().catch((e) => toast(String(e)))}>
+                    <button className="m3-btn filled" disabled={downloadActive} onClick={() => void api.installUpdate().catch((e) => toast(String(e)))}>
                       Установить и перезапустить
                     </button>
                   ) : (

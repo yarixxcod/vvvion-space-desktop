@@ -178,23 +178,35 @@ pub async fn vpn_settings(app: AppHandle, webview: Webview) -> CmdResult<vvvion_
 pub async fn vpn_save_settings(
     app: AppHandle,
     webview: Webview,
-    settings: vvvion_vpn::Settings,
+    settings: Option<vvvion_vpn::Settings>,
+    capture: Option<vvvion_vpn::Capture>,
 ) -> CmdResult<()> {
     let state = app.state::<AppState>();
     let mut vpn = service(&webview, &state).await?.lock().await;
-    let was = vpn.session.is_some();
+    let mut settings = match (settings, capture) {
+        (Some(settings), None) => settings,
+        (None, Some(_)) => vpn.settings.clone(),
+        _ => return Err("Некорректные параметры VPN".into()),
+    };
+    if let Some(capture) = capture {
+        settings.capture = capture;
+    }
+    settings.check().map_err(str::to_owned)?;
+    let was = vpn.session.is_some() || vpn.status().reconnecting;
     let switch = was && settings.capture != vpn.settings.capture;
     if was && !switch {
         return Err(Failure("Отключите VPN для изменения настроек").into());
     }
     if switch {
         vpn.disconnect()?;
+        emit(&app, &vpn.status());
     }
     vpn.set_settings(settings)?;
     if switch {
         let selected = vpn.selected.clone();
-        let status = vpn.connect(selected).await?;
-        emit(&app, &status);
+        let result = vpn.connect(selected).await;
+        emit(&app, &vpn.status());
+        result?;
     }
     Ok(())
 }

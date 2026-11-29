@@ -1,5 +1,5 @@
 //! Elevated TUN helper client. The app never sends an executable path.
-//! The only argument is the pipe name; the config is a JSON message.
+//! The helper receives a pipe name and the requesting process ID.
 
 use super::{Failure, Result};
 use serde_json::Value;
@@ -67,7 +67,8 @@ pub async fn launch(config: &Value) -> Result<Helper> {
         }
         let process = {
             let file = wide(helper_path.as_os_str());
-            let params = wide(std::ffi::OsStr::new(&pipe_name));
+            let args = format!("{pipe_name} {}", std::process::id());
+            let params = wide(std::ffi::OsStr::new(&args));
             let verb = wide(std::ffi::OsStr::new("runas"));
             let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
             info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -119,6 +120,14 @@ pub async fn launch(config: &Value) -> Result<Helper> {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         let mut pipe = pipe.ok_or(Failure("Не удалось связаться со службой VPN"))?;
+        let mut server_pid = 0;
+        // Authenticate the other end before sending profile credentials to the helper.
+        if unsafe {
+            windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut server_pid) == 0
+                || server_pid != windows_sys::Win32::System::Threading::GetProcessId(process.as_raw_handle())
+        } {
+            return Err(Failure("Не удалось подтвердить подлинность службы VPN"));
+        }
         let body = serde_json::json!({"op":"start","config":config});
         write_frame(&mut pipe, &serde_json::to_vec(&body).map_err(|_| Failure("Не удалось создать конфигурацию VPN"))?)?;
         let reply: ReplyWire = serde_json::from_slice(&read_frame(&mut pipe)?).map_err(|_| Failure("Служба VPN ответила некорректно"))?;

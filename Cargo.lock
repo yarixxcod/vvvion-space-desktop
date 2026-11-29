@@ -6494,7 +6494,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-space-desktop"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6532,7 +6532,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-torrent"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6551,7 +6551,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-vpn"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "base64 0.23.1",
  "ipnet",
@@ -6565,7 +6565,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-vpn-helper"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "hex",
  "serde",

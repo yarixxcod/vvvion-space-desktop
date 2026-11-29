@@ -27,6 +27,8 @@ fn main() {
         "app_check_update",
         "app_install_update",
         "app_update_ready",
+        "app_update_progress",
+        "tray_action",
         "app_quit",
         "app_pick_folder",
         "site_go",

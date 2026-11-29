@@ -5,6 +5,7 @@ import { TorrentsPanel } from "./components/Torrents";
 import { DownloadsPanel } from "./components/Downloads";
 import { VpnPanel } from "./components/Vpn";
 import { SettingsPanel } from "./components/Settings";
+import { useUpdateStatus, updateBytes, updateLabel, updatePercent } from "./update-status";
 import { Toasts, toast } from "./components/Toasts";
 
 function applyTheme(theme: AppSettings["theme"] | undefined) {
@@ -22,7 +23,8 @@ export function App() {
   const [summary, setSummary] = useState<EngineSummary | null>(null);
   const [media, setMedia] = useState<MediaState | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
-  const [updateReady, setUpdateReady] = useState<{ version: string } | null>(null);
+  const { progress, ready: updateReady } = useUpdateStatus();
+  const [updatesRequested, setUpdatesRequested] = useState(0);
   const [incoming, setIncoming] = useState<{ magnet?: string; file?: string; preview?: TorrentPreview; seq: number } | null>(null);
   const seq = useRef(0);
   const fullscreen = useRef(false);
@@ -55,7 +57,10 @@ export function App() {
       on<string>("mode-changed", (m) => {
         if (m === "site") setPanel("site");
       }),
-      on<string>("show-panel", (p) => setPanel(p as Panel)),
+      on<string>("show-panel", (p) => {
+        setPanel(p === "updates" ? "settings" : p as Panel);
+        if (p === "updates") setUpdatesRequested((count) => count + 1);
+      }),
       on<VpnStatus>("vpn-state", onVpnStatus),
       on<void>("vpn-import", () => {
         setPanel("vpn");
@@ -77,7 +82,6 @@ export function App() {
       }),
       on<string>("toast", (m) => toast(m)),
       on<string>("shortcut", (k) => handleShortcut(k)),
-      on<{ version: string }>("update-ready", (u) => setUpdateReady(u)),
       on<WindowInfo>("window-state", (w) => {
         fullscreen.current = w.fullscreen;
       }),
@@ -91,7 +95,6 @@ export function App() {
       .catch((e) => {
         if (active) toast(String(e));
       });
-    void api.updateReady().then((u) => u && setUpdateReady(u)).catch(() => {});
     void api.mediaState().then(setMedia).catch(() => {});
     void api.windowState().then((w) => (fullscreen.current = w.fullscreen)).catch(() => {});
     const goOnline = () => setOnline(true);
@@ -196,6 +199,8 @@ export function App() {
         onSite={goSite}
         onPanel={show}
         vpnConnected={vpnConnected}
+        updateLabel={progress ? updateLabel(progress) : updateReady && "Обновление скачано"}
+        onUpdates={() => { setUpdatesRequested((count) => count + 1); show("settings"); }}
       />
       {panel !== "site" && (
         <main className="panel" key={panel}>
@@ -207,10 +212,25 @@ export function App() {
           {panel === "torrents" && <TorrentsPanel incoming={incoming} onIncomingHandled={consumeIncoming} summary={summary} />}
           {panel === "vpn" && <VpnPanel incoming={vpnImport} onIncomingHandled={() => setVpnImport(0)} onStatus={onVpnStatus} onOpenServices={() => goSite("/?place=services&svc=vpn")} />}
           {panel === "downloads" && <DownloadsPanel />}
-          {panel === "settings" && <SettingsPanel appSettings={settings} onAppSettings={(s) => (setSettings(s), applyTheme(s.theme))} />}
+          {panel === "settings" && <SettingsPanel updatesRequested={updatesRequested} downloadActive={!!progress && progress.phase !== "failed"} appSettings={settings} onAppSettings={(s) => (setSettings(s), applyTheme(s.theme))} />}
         </main>
       )}
-      {updateReady && panel !== "site" && (
+      {progress && panel !== "site" && (
+        <div className="update-pill update-download">
+          <strong role="status">{updateLabel(progress)} · {progress.version}</strong>
+          {progress.phase !== "failed" && (
+            <progress aria-label="Загрузка обновления" max={100} value={updatePercent(progress)} />
+          )}
+          {progress.phase === "downloading" && (
+            <small>{updateBytes(progress.downloaded)}{progress.total ? ` из ${updateBytes(progress.total)}` : ""}
+              {" · "}{updateBytes(progress.bytesPerSecond)}/с</small>
+          )}
+          {progress.phase === "failed" && (
+            <button className="btn" onClick={() => { setUpdatesRequested((count) => count + 1); show("settings"); }}>К обновлениям</button>
+          )}
+        </div>
+      )}
+      {updateReady && !progress && panel !== "site" && (
         <div className="update-pill" role="status">
           <span>
             Обновление {updateReady.version} скачано.

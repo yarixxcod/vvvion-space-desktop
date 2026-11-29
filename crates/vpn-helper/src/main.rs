@@ -1,23 +1,25 @@
-//! One elevated TUN session. The only argument is a pipe name
-//! `\\.\pipe\vvvion-<32 hex>`. Config and commands arrive on that pipe.
+//! One elevated TUN session. The first argument is a pipe name
+//! `\\.\pipe\vvvion-<32 hex>`. The second argument identifies the requesting app process.
 //! There is no other way to choose an executable.
 
 fn main() {
     let mut args = std::env::args();
     let _argv0 = args.next();
     let pipe = args.next().unwrap_or_default();
+    let caller = args.next().and_then(|arg| arg.parse::<u32>().ok()).filter(|&pid| pid != 0);
+    let Some(caller) = caller else { std::process::exit(2) };
     if args.next().is_some() || !vvvion_vpn_helper::valid_pipe_name(&pipe) {
         std::process::exit(2);
     }
     #[cfg(windows)]
     {
-        if let Err(code) = windows::serve(&pipe) {
+        if let Err(code) = windows::serve(&pipe, caller) {
             std::process::exit(code);
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = pipe;
+        let _ = (pipe, caller);
         eprintln!("vvvion-vpn-helper runs only on Windows");
         std::process::exit(1);
     }
@@ -40,9 +42,6 @@ mod windows {
         SetSecurityDescriptorDacl, TokenUser, ACL, SECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -52,23 +51,20 @@ mod windows {
         PIPE_WAIT,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
     const FILE_SHARE_READ: u32 = 1;
     const FILE_SHARE_DELETE: u32 = 4;
 
-    pub fn serve(pipe_name: &str) -> Result<(), i32> {
-        let parent = parent_pid().filter(|&pid| open_app_process(pid).is_some());
-        let handle = create_pipe(pipe_name, parent).map_err(|_| 3_i32)?;
+    pub fn serve(pipe_name: &str, caller: u32) -> Result<(), i32> {
+        let owner = open_app_process(caller).ok_or(3)?;
+        let handle = create_pipe(pipe_name, &owner).map_err(|_| 3_i32)?;
         let connected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        if let Some(pid) = parent {
-            std::thread::spawn(move || watch_parent(pid));
-        }
+        std::thread::spawn(move || watch_caller(owner));
         {
             let connected = connected.clone();
-            // runas can reparent the helper, so a dead app may never be observed
-            // as the parent. Do not sit on ConnectNamedPipe forever.
+            // Do not sit on ConnectNamedPipe forever if the app never connects.
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(45));
                 if !connected.load(std::sync::atomic::Ordering::SeqCst) {
@@ -83,7 +79,7 @@ mod windows {
             }
             let mut client = 0;
             if GetNamedPipeClientProcessId(handle, &mut client) == 0 ||
-                parent.is_some_and(|parent| parent != client) ||
+                caller != client ||
                 open_app_process(client).is_none()
             {
                 CloseHandle(handle);
@@ -188,16 +184,11 @@ mod windows {
         File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(path)
     }
 
-    fn create_pipe(name: &str, parent: Option<u32>) -> std::io::Result<HANDLE> {
+    fn create_pipe(name: &str, owner: &OwnedHandle) -> std::io::Result<HANDLE> {
         let wide = wide(name);
         unsafe {
             let mut token = null_mut();
-            let owner = match parent {
-                Some(pid) => Some(open_app_process(pid).ok_or(std::io::ErrorKind::PermissionDenied)?),
-                None => None,
-            };
-            let process = owner.as_ref().map_or_else(|| GetCurrentProcess(), AsRawHandle::as_raw_handle);
-            if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+            if OpenProcessToken(owner.as_raw_handle(), TOKEN_QUERY, &mut token) == 0 {
                 return Err(std::io::Error::last_os_error());
             }
             let token = OwnedHandle::from_raw_handle(token as RawHandle);
@@ -285,34 +276,6 @@ mod windows {
         OsString::from(value).encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    fn parent_pid() -> Option<u32> {
-        let self_pid = unsafe { GetCurrentProcessId() };
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot.is_null() || snapshot == (-1isize as HANDLE) {
-                return None;
-            }
-            let mut entry = PROCESSENTRY32W {
-                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-                ..std::mem::zeroed()
-            };
-            let mut parent = None;
-            if Process32FirstW(snapshot, &mut entry) != 0 {
-                loop {
-                    if entry.th32ProcessID == self_pid {
-                        parent = Some(entry.th32ParentProcessID);
-                        break;
-                    }
-                    if Process32NextW(snapshot, &mut entry) == 0 {
-                        break;
-                    }
-                }
-            }
-            CloseHandle(snapshot);
-            parent
-        }
-    }
-
     fn open_app_process(pid: u32) -> Option<OwnedHandle> {
         use std::os::windows::ffi::OsStringExt;
         let expected = std::env::current_exe().ok()?.with_file_name("vvvion-space-desktop.exe").canonicalize().ok()?;
@@ -335,20 +298,15 @@ mod windows {
         }
     }
 
-    fn watch_parent(pid: u32) {
+    fn watch_caller(process: OwnedHandle) {
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
-            unsafe {
-                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-                if process.is_null() {
-                    std::process::exit(0);
-                }
-                let mut code = 0_u32;
-                let live = windows_sys::Win32::System::Threading::GetExitCodeProcess(process, &mut code);
-                CloseHandle(process);
-                if live == 0 || code != 259 {
-                    std::process::exit(0);
-                }
+            let mut code = 0_u32;
+            let live = unsafe {
+                windows_sys::Win32::System::Threading::GetExitCodeProcess(process.as_raw_handle(), &mut code)
+            };
+            if live == 0 || code != 259 {
+                std::process::exit(0);
             }
         }
     }

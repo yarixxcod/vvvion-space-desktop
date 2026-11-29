@@ -12,8 +12,7 @@
 use crate::{notify, AppState};
 use parking_lot::Mutex;
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex as AsyncMutex;
@@ -26,7 +25,8 @@ const IDLE_POLL: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub struct Pending {
     ready: Mutex<Option<(Update, Vec<u8>)>>,
-    busy: AtomicBool,
+    progress: Mutex<Option<DownloadProgress>>,
+    downloading: AsyncMutex<()>,
     installing: AsyncMutex<()>,
 }
 
@@ -35,6 +35,27 @@ pub struct Pending {
 pub struct ReadyInfo {
     pub version: String,
     pub notes: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadProgress {
+    version: String,
+    phase: &'static str,
+    downloaded: u64,
+    total: Option<u64>,
+    bytes_per_second: u64,
+}
+
+pub fn progress(app: &AppHandle) -> Option<DownloadProgress> {
+    app.state::<Pending>().progress.lock().clone()
+}
+
+fn report(app: &AppHandle, progress: Option<DownloadProgress>) {
+    *app.state::<Pending>().progress.lock() = progress.clone();
+    for label in ["shell", "titlebar", "tray"] {
+        let _ = app.emit_to(label, "update-progress", &progress);
+    }
 }
 
 pub fn ready_info(app: &AppHandle) -> Option<ReadyInfo> {
@@ -88,11 +109,10 @@ pub fn start(app: &AppHandle) {
 /// Returns Ok(true) when a verified update is downloaded and waiting.
 pub async fn check_and_download(app: &AppHandle) -> anyhow::Result<bool> {
     let pending = app.state::<Pending>();
+    let _download = pending.downloading.lock().await;
+    let _install = pending.installing.lock().await;
     if pending.ready.lock().is_some() {
         return Ok(true);
-    }
-    if pending.installing.try_lock().is_err() || pending.busy.swap(true, Ordering::SeqCst) {
-        return Ok(false);
     }
     let res = async {
         let Some(update) = app.updater()?.check().await? else {
@@ -100,10 +120,41 @@ pub async fn check_and_download(app: &AppHandle) -> anyhow::Result<bool> {
         };
         tracing::info!("update {} found, downloading", update.version);
         // `download` checks the signature before returning the bytes.
-        let bytes = update.download(|_, _| {}, || {}).await?;
+        let mut progress = DownloadProgress {
+            version: update.version.clone(),
+            phase: "downloading",
+            downloaded: 0,
+            total: None,
+            bytes_per_second: 0,
+        };
+        report(app, Some(progress.clone()));
+        let mut sample_at = Instant::now();
+        let mut sample_bytes = 0;
+        let bytes = update.download(
+            |chunk, total| {
+                progress.downloaded = progress.downloaded.saturating_add(chunk as u64);
+                progress.total = total;
+                let elapsed = sample_at.elapsed();
+                if elapsed >= Duration::from_millis(250) || total == Some(progress.downloaded) {
+                    progress.bytes_per_second = ((progress.downloaded - sample_bytes) as f64
+                        / elapsed.as_secs_f64().max(0.001)) as u64;
+                    sample_at = Instant::now();
+                    sample_bytes = progress.downloaded;
+                    report(app, Some(progress.clone()));
+                }
+            },
+            || {
+                if let Some(mut active) = self::progress(app) {
+                    active.phase = "verifying";
+                    report(app, Some(active));
+                }
+            },
+        ).await?;
         let info = ReadyInfo { version: update.version.clone(), notes: update.body.clone() };
         *pending.ready.lock() = Some((update, bytes));
-        let _ = app.emit_to("shell", "update-ready", &info);
+        for label in ["shell", "titlebar", "tray"] {
+            let _ = app.emit_to(label, "update-ready", &info);
+        }
         notify(
             app,
             &format!("Обновление VVVion Space {}", info.version),
@@ -112,7 +163,14 @@ pub async fn check_and_download(app: &AppHandle) -> anyhow::Result<bool> {
         anyhow::Ok(true)
     }
     .await;
-    pending.busy.store(false, Ordering::SeqCst);
+    if res.is_err() {
+        if let Some(mut active) = progress(app) {
+            active.phase = "failed";
+            report(app, Some(active));
+        }
+    } else {
+        report(app, None);
+    }
     res
 }
 

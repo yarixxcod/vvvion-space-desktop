@@ -178,6 +178,98 @@ pub(crate) fn notify(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
+pub(crate) fn open_updates(app: &AppHandle) {
+    show_main(app);
+    set_mode(app, "native");
+    let _ = app.emit_to("shell", "show-panel", "updates");
+}
+
+fn tray_action(app: &AppHandle, action: &str) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("tray") {
+        let _ = window.hide();
+    }
+    match action {
+        "hide" => {}
+        "open" => show_main(app),
+        "vpn" | "torrents" => {
+            show_main(app);
+            set_mode(app, "native");
+            let _ = app.emit_to("shell", "show-panel", action);
+        }
+        "updates" => open_updates(app),
+        "fullscreen" => {
+            show_main(app);
+            chrome::toggle_fullscreen(app);
+        }
+        "media-toggle" => commands::media_action(app, "toggle"),
+        "media-next" => commands::media_action(app, "nexttrack"),
+        "media-prev" => commands::media_action(app, "previoustrack"),
+        "quit" => quit(app),
+        _ => return Err("Неизвестное действие трея".into()),
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+const TRAY_WIDTH: f64 = 286.0;
+#[cfg(windows)]
+const TRAY_HEIGHT: f64 = 333.0;
+
+#[cfg(windows)]
+fn build_tray_popup(app: &AppHandle) -> tauri::Result<()> {
+    let popup = tauri::WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("tray.html".into()))
+        .initialization_script("Object.freeze(Object.prototype);")
+        .on_navigation(|url| {
+            matches!(url.scheme(), "tauri")
+                || url.host_str() == Some("tauri.localhost")
+                || (cfg!(debug_assertions) && url.host_str() == Some("localhost"))
+        })
+        .title("Меню VVVion Space")
+        .inner_size(TRAY_WIDTH, TRAY_HEIGHT)
+        .decorations(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .visible(false)
+        .build()?;
+    let window = popup.clone();
+    popup.on_window_event(move |event| match event {
+        WindowEvent::Focused(false) => { let _ = window.hide(); }
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            let _ = window.hide();
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+#[cfg(windows)]
+fn show_tray_popup(app: &AppHandle, position: tauri::PhysicalPosition<f64>) {
+    let Some(window) = app.get_webview_window("tray") else { return };
+    if window.is_visible().unwrap_or(false) {
+        let _ = window.hide();
+        return;
+    }
+    if let Ok(Some(monitor)) = window.monitor_from_point(position.x, position.y) {
+        let area = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let width = (TRAY_WIDTH * scale).round() as i32;
+        let height = (TRAY_HEIGHT * scale).round() as i32;
+        let x = (position.x as i32 - width / 2).clamp(
+            area.position.x, (area.position.x + area.size.width as i32 - width).max(area.position.x),
+        );
+        let above = position.y as i32 - height - 8;
+        let y = if above < area.position.y { position.y as i32 + 8 } else { above };
+        let y = y.clamp(
+            area.position.y, (area.position.y + area.size.height as i32 - height).max(area.position.y),
+        );
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Открыть VVVion Space", true, None::<&str>)?;
     let torrents = MenuItem::with_id(app, "torrents", "VVVion Torrents", true, None::<&str>)?;
@@ -190,37 +282,32 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &torrents, &vpn_item, &full, &sep, &play, &next, &prev, &sep2, &quit_item])?;
+    #[cfg(windows)]
+    let popup_ready = build_tray_popup(app).map_err(|e| tracing::warn!("tray popup: {e}")).is_ok();
+    #[cfg(not(windows))]
+    let popup_ready = false;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("VVVion Space")
-        .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, ev| match ev.id().as_ref() {
-            "open" => show_main(app),
-            "vpn" => {
-                show_main(app);
-                set_mode(app, "native");
-                let _ = app.emit_to("shell", "show-panel", "vpn");
-            }
-            "torrents" => {
-                show_main(app);
-                set_mode(app, "native");
-                let _ = app.emit_to("shell", "show-panel", "torrents");
-            }
-            "fullscreen" => {
-                show_main(app);
-                chrome::toggle_fullscreen(app);
-            }
-            "media-toggle" => commands::media_action(app, "toggle"),
-            "media-next" => commands::media_action(app, "nexttrack"),
-            "media-prev" => commands::media_action(app, "previoustrack"),
-            "quit" => quit(app),
-            _ => {}
+        .on_menu_event(|app, event| {
+            let _ = tray_action(app, event.id().as_ref());
         })
-        .on_tray_icon_event(|tray, ev| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
+                if let Some(window) = tray.app_handle().get_webview_window("tray") {
+                    let _ = window.hide();
+                }
                 show_main(tray.app_handle());
             }
+            #[cfg(windows)]
+            TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, position, .. } => {
+                show_tray_popup(tray.app_handle(), position);
+            }
+            _ => {}
         });
+    if !popup_ready {
+        tray = tray.menu(&menu);
+    }
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -456,6 +543,8 @@ pub fn run() {
             commands::app_check_update,
             commands::app_install_update,
             commands::app_update_ready,
+            commands::app_update_progress,
+            commands::tray_action,
             commands::app_quit,
             commands::app_pick_folder,
             commands::site_go,
@@ -597,7 +686,11 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| match event {
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 let app = window.app_handle();
                 layout(app);
@@ -625,6 +718,7 @@ pub fn run() {
                 }
             }
             _ => {}
+            }
         });
 
     let app = builder.build(tauri::generate_context!()).expect("failed to build VVVion Space Desktop");

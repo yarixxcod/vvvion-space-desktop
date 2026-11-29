@@ -34,6 +34,8 @@ export function Sidebar(props: {
   onSite: (path: string) => void;
   vpnConnected: boolean;
   onPanel: (p: Panel) => void;
+  updateLabel: string | null;
+  onUpdates: () => void;
 }) {
   const { panel, sitePath, compact, online, media, activeTorrents, vpnConnected, onSite, onPanel } = props;
   const current = activeSection(sitePath);
@@ -79,6 +81,12 @@ export function Sidebar(props: {
           {!compact && <span>Настройки</span>}
         </button>
       </div>
+      {props.updateLabel && (
+        <button className="nav-item update-nav" title={props.updateLabel} aria-label={props.updateLabel} onClick={props.onUpdates}>
+          <span className="nav-indicator"><Icon name="reload" /></span>
+          {!compact && <span>Обновление</span>}
+        </button>
+      )}
       <div className="nav-spacer" />
       {media && media.title && (
         <div className="mini-player" title={`${media.title}${media.artist ? " — " + media.artist : ""}`}>

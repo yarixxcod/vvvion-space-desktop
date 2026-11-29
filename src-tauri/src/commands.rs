@@ -360,8 +360,30 @@ pub async fn app_install_update(app: AppHandle, webview: Webview) -> CmdResult<(
 /// The update that is downloaded and waiting for install, if any.
 #[tauri::command]
 pub fn app_update_ready(app: AppHandle, webview: Webview) -> CmdResult<Option<crate::autoupdate::ReadyInfo>> {
-    shell_only(&webview)?;
+    update_ui_only(&webview)?;
     Ok(crate::autoupdate::ready_info(&app))
+}
+
+fn update_ui_only(webview: &Webview) -> CmdResult<()> {
+    if matches!(webview.label(), "shell" | "titlebar" | "tray") {
+        Ok(())
+    } else {
+        Err("forbidden".into())
+    }
+}
+
+#[tauri::command]
+pub fn app_update_progress(app: AppHandle, webview: Webview) -> CmdResult<Option<crate::autoupdate::DownloadProgress>> {
+    update_ui_only(&webview)?;
+    Ok(crate::autoupdate::progress(&app))
+}
+
+#[tauri::command]
+pub fn tray_action(app: AppHandle, webview: Webview, action: String) -> CmdResult<()> {
+    if webview.label() != "tray" {
+        return Err("forbidden".into());
+    }
+    crate::tray_action(&app, &action)
 }
 
 #[tauri::command]
@@ -450,6 +472,10 @@ pub fn set_view_mode(app: AppHandle, webview: Webview, mode: String) -> CmdResul
 pub fn window_control(app: AppHandle, webview: Webview, action: String) -> CmdResult<()> {
     if !matches!(webview.label(), "titlebar" | "shell") {
         return Err("forbidden".into());
+    }
+    if action == "showUpdates" {
+        crate::open_updates(&app);
+        return Ok(());
     }
     crate::chrome::control(&app, &action)
 }
