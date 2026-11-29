@@ -121,6 +121,9 @@ mod windows {
             return Err("busy");
         }
         let helper = std::env::current_exe().map_err(|_| "start")?;
+        if vvvion_vpn_helper::install_blocks_tun(&helper) {
+            return Err("install");
+        }
         let binary = helper.with_file_name("sing-box.exe");
         let expected = vvvion_vpn_helper::expected_core_sha256();
         let mut file = open_locked(&binary).map_err(|_| "hash")?;

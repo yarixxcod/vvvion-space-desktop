@@ -35,11 +35,22 @@ impl Reply {
     }
 }
 
-/// Check the installed binaries
-/// whose DACL does not let Users or Authenticated Users write it.
-/// ACL failures are fail-closed (treated as writable).
+/// Check the installed binaries, rules, and every parent up to the drive root.
 pub fn install_blocks_tun(path: &Path) -> bool {
-    !helper_path_is_machine_install(path) || users_can_write(path)
+    if !helper_path_is_machine_install(path) {
+        return true;
+    }
+    let Some(folder) = path.parent() else { return true };
+    let rules = folder.join("vpn-rules");
+    let assets = [path.to_path_buf(), folder.join("sing-box.exe"), folder.join("vvvion-space-desktop.exe"), rules.clone()];
+    assets.iter().any(|asset| {
+        let Ok(canonical) = asset.canonicalize() else { return true };
+        asset.ancestors().any(users_can_write) || canonical.ancestors().any(users_can_write)
+    }) || rule_tags().iter().any(|tag| {
+        let rule = rules.join(format!("{tag}.srs"));
+        let Ok(canonical) = rule.canonicalize() else { return true };
+        users_can_write(&rule) || canonical.ancestors().any(users_can_write)
+    })
 }
 
 #[cfg(not(windows))]
@@ -52,7 +63,7 @@ fn users_can_write(path: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Security::{
         CreateWellKnownSid, EqualSid, GetAce, GetAclInformation, GetFileSecurityW, GetSecurityDescriptorDacl,
-        WinAuthenticatedUserSid, WinBuiltinUsersSid, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION,
+        WinAuthenticatedUserSid, WinBuiltinUsersSid, WinInteractiveSid, WinWorldSid, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION,
         AclSizeInformation, DACL_SECURITY_INFORMATION, PSID,
     };
     unsafe {
@@ -82,31 +93,34 @@ fn users_can_write(path: &Path) -> bool {
         {
             return true;
         }
-        let mut users = [0_u8; 68];
-        let mut auth = [0_u8; 68];
-        let mut users_len = users.len() as u32;
-        let mut auth_len = auth.len() as u32;
-        if CreateWellKnownSid(WinBuiltinUsersSid, std::ptr::null_mut(), users.as_mut_ptr().cast(), &mut users_len) == 0
-            || CreateWellKnownSid(WinAuthenticatedUserSid, std::ptr::null_mut(), auth.as_mut_ptr().cast(), &mut auth_len) == 0
-        {
-            return true;
+        let mut sids = [[0_u32; 17]; 4];
+        for (sid, kind) in sids.iter_mut().zip([WinBuiltinUsersSid, WinAuthenticatedUserSid, WinWorldSid, WinInteractiveSid]) {
+            let mut size = std::mem::size_of_val(sid) as u32;
+            if CreateWellKnownSid(kind, std::ptr::null_mut(), sid.as_mut_ptr().cast(), &mut size) == 0 {
+                return true;
+            }
         }
-        const WRITE: u32 = 0x2 | 0x4 | 0x10 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000;
+        const WRITE: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000;
         for index in 0..info.AceCount {
             let mut ace = std::ptr::null_mut();
             if GetAce(acl, index, &mut ace) == 0 || ace.is_null() {
                 return true;
             }
             let header = &*(ace as *const ACE_HEADER);
-            if header.AceType != 0 {
-                continue;
+            if header.AceFlags & 0x08 != 0 {
+                continue; // INHERIT_ONLY_ACE has no effect on this object.
+            }
+            match header.AceType {
+                0 => {}
+                5 | 9 | 11 => return true, // Unsupported access-allowed ACE forms.
+                _ => continue,
             }
             let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
             if (allowed.Mask & WRITE) == 0 {
                 continue;
             }
             let sid = (ace as *const u8).add(std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart)) as PSID;
-            if EqualSid(sid, users.as_ptr() as PSID) != 0 || EqualSid(sid, auth.as_ptr() as PSID) != 0 {
+            if sids.iter().any(|candidate| EqualSid(sid, candidate.as_ptr() as PSID) != 0) {
                 return true;
             }
         }
@@ -122,12 +136,10 @@ pub fn valid_pipe_name(value: &str) -> bool {
     rest.len() == 32 && rest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The helper name is fixed.
+/// The helper name is fixed. The installation location is checked by ACL.
 pub fn helper_path_is_machine_install(path: &Path) -> bool {
-    let text = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
-    let under_program_files = text.contains("\\program files\\") || text.contains("\\program files (x86)\\");
-    let per_user = text.contains("\\appdata\\local\\") || text.contains("\\appdata\\roaming\\");
-    under_program_files && !per_user && text.ends_with("\\vvvion-vpn-helper.exe")
+    path.file_name().and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("vvvion-vpn-helper.exe"))
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Request, &'static str> {
@@ -299,8 +311,8 @@ mod tests {
         assert!(!valid_pipe_name(r"\\.\pipe\vvvion-0123456789ABCDEF0123456789abcdef"));
         assert!(!valid_pipe_name(r"\\.\pipe\vvvion-short"));
         assert!(!valid_pipe_name(r"C:\pipe\vvvion-0123456789abcdef0123456789abcdef"));
-        assert!(helper_path_is_machine_install(Path::new(r"C:\Program Files\VVVion Space\vvvion-vpn-helper.exe")));
-        assert!(!helper_path_is_machine_install(Path::new(r"C:\Users\me\AppData\Local\VVVion Space\vvvion-vpn-helper.exe")));
+        assert!(helper_path_is_machine_install(&Path::new("Apps").join("vvvion-vpn-helper.exe")));
+        assert!(!helper_path_is_machine_install(&Path::new("Apps").join("vvvion-vpn-helper.exe.bak")));
         assert!(!helper_path_is_machine_install(Path::new(r"C:\Program Files\VVVion Space\sing-box.exe")));
         assert!(install_blocks_tun(Path::new(r"C:\Users\me\AppData\Local\VVVion Space\vvvion-vpn-helper.exe")));
         #[cfg(not(windows))]

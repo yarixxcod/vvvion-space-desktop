@@ -35,7 +35,7 @@ pub fn explain_install(path: &Path) -> Result<()> {
         return Err(Failure("Не найден компонент TUN. Переустановите приложение."));
     }
     if install_blocks_tun(path) {
-        return Err(Failure("Переустановите приложение для всех пользователей"));
+        return Err(Failure("Каталог установки должен быть доступен для записи только администраторам"));
     }
     Ok(())
 }
@@ -155,6 +155,7 @@ struct ReplyWire {
 #[cfg(windows)]
 fn map_helper(message: &str) -> Failure {
     match message {
+        "install" => Failure("Каталог установки должен быть доступен для записи только администраторам"),
         "hash" => Failure("SHA-256 ядра VPN не совпадает. Переустановите приложение."),
         "rejected" | "schema" | "size" => Failure("Служба VPN отклонила конфигурацию"),
         _ => Failure("Не удалось запустить режим TUN"),
