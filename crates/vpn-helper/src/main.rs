@@ -34,12 +34,12 @@ mod windows {
     use std::path::Path;
     use std::process::{Child, Command, Stdio};
     use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_BROKEN_PIPE, FALSE, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_BROKEN_PIPE, ERROR_PIPE_CONNECTED, FALSE, HANDLE};
     use windows_sys::Win32::Security::{
         AddAccessAllowedAce, GetLengthSid, GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor,
         SetSecurityDescriptorDacl, TokenUser, ACL, SECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
     };
-    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
@@ -48,7 +48,7 @@ mod windows {
         JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Pipes::{
-        CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
+        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
         PIPE_WAIT,
     };
     use windows_sys::Win32::System::Threading::{
@@ -59,8 +59,8 @@ mod windows {
     const FILE_SHARE_DELETE: u32 = 4;
 
     pub fn serve(pipe_name: &str) -> Result<(), i32> {
-        let parent = parent_image_is_app().then(parent_pid).flatten();
-        let handle = create_pipe(pipe_name).map_err(|_| 3_i32)?;
+        let parent = parent_pid().filter(|&pid| open_app_process(pid).is_some());
+        let handle = create_pipe(pipe_name, parent).map_err(|_| 3_i32)?;
         let connected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Some(pid) = parent {
             std::thread::spawn(move || watch_parent(pid));
@@ -77,7 +77,15 @@ mod windows {
             });
         }
         unsafe {
-            if windows_sys::Win32::System::Pipes::ConnectNamedPipe(handle, null_mut()) == 0 && GetLastError() != 535 {
+            if ConnectNamedPipe(handle, null_mut()) == 0 && GetLastError() != ERROR_PIPE_CONNECTED {
+                CloseHandle(handle);
+                return Err(3);
+            }
+            let mut client = 0;
+            if GetNamedPipeClientProcessId(handle, &mut client) == 0 ||
+                parent.is_some_and(|parent| parent != client) ||
+                open_app_process(client).is_none()
+            {
                 CloseHandle(handle);
                 return Err(3);
             }
@@ -177,11 +185,16 @@ mod windows {
         File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(path)
     }
 
-    fn create_pipe(name: &str) -> std::io::Result<HANDLE> {
+    fn create_pipe(name: &str, parent: Option<u32>) -> std::io::Result<HANDLE> {
         let wide = wide(name);
         unsafe {
             let mut token = null_mut();
-            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            let owner = match parent {
+                Some(pid) => Some(open_app_process(pid).ok_or(std::io::ErrorKind::PermissionDenied)?),
+                None => None,
+            };
+            let process = owner.as_ref().map_or_else(|| GetCurrentProcess(), AsRawHandle::as_raw_handle);
+            if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
                 return Err(std::io::Error::last_os_error());
             }
             let token = OwnedHandle::from_raw_handle(token as RawHandle);
@@ -228,7 +241,7 @@ mod windows {
             };
             let handle = CreateNamedPipeW(
                 wide.as_ptr(),
-                PIPE_ACCESS_DUPLEX,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 64 * 1024,
@@ -297,31 +310,25 @@ mod windows {
         }
     }
 
-    fn parent_image_is_app() -> bool {
-        let Some(pid) = parent_pid() else { return false };
-        image_is_app(pid)
-    }
-
-    fn image_is_app(pid: u32) -> bool {
+    fn open_app_process(pid: u32) -> Option<OwnedHandle> {
+        use std::os::windows::ffi::OsStringExt;
+        let expected = std::env::current_exe().ok()?.with_file_name("vvvion-space-desktop.exe").canonicalize().ok()?;
         unsafe {
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
             if process.is_null() {
-                return false;
+                return None;
             }
+            let process = OwnedHandle::from_raw_handle(process as RawHandle);
             let mut buffer = vec![0_u16; 32768];
             let mut size = buffer.len() as u32;
             let ok = windows_sys::Win32::System::Threading::QueryFullProcessImageNameW(
-                process,
-                0,
-                buffer.as_mut_ptr(),
-                &mut size,
+                process.as_raw_handle(), 0, buffer.as_mut_ptr(), &mut size,
             );
-            CloseHandle(process);
             if ok == 0 {
-                return false;
+                return None;
             }
-            let text = String::from_utf16_lossy(&buffer[..size as usize]);
-            text.rsplit(['\\', '/']).next().is_some_and(|name| name.eq_ignore_ascii_case("vvvion-space-desktop.exe"))
+            let image = std::path::PathBuf::from(OsString::from_wide(&buffer[..size as usize])).canonicalize().ok()?;
+            (image == expected).then_some(process)
         }
     }
 
