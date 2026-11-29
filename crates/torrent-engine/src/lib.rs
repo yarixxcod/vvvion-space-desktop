@@ -210,8 +210,14 @@ impl Engine {
 
     /// Point torrent traffic at the VPN SOCKS port, or pause it if VPN is off.
     /// `port` is ignored unless the "Торренты через VPN" setting is on.
-    pub async fn set_vpn_socks(&self, port: Option<u16>) -> Result<()> {
-        let policy = net_policy(self.settings().via_vpn, port);
+    /// When TUN already captures every socket, stay on a direct session:
+    /// do not wrap packets in SOCKS and do not pause them.
+    pub async fn set_vpn_socks(&self, port: Option<u16>, captured_by_tun: bool) -> Result<()> {
+        let policy = if captured_by_tun {
+            NetPolicy::Direct
+        } else {
+            net_policy(self.settings().via_vpn, port)
+        };
         if *self.policy.lock() == policy {
             if matches!(policy, NetPolicy::Hold) {
                 self.hold_torrents().await;

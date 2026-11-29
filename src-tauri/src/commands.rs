@@ -666,11 +666,14 @@ pub async fn torrent_settings_set(app: AppHandle, webview: Webview, settings: To
     let state = app.state::<AppState>();
     let e = engine(&state)?;
     let restart_required = e.set_settings(settings).map_err(err)?;
-    let port = match state.vpn.get() {
-        Some(vpn) => vpn.lock().await.socks_port(),
-        None => None,
+    let (port, captured) = match state.vpn.get() {
+        Some(vpn) => {
+            let vpn = vpn.lock().await;
+            (vpn.socks_port(), vpn.captures_all())
+        }
+        None => (None, false),
     };
-    e.set_vpn_socks(port).await.map_err(err)?;
+    e.set_vpn_socks(port, captured).await.map_err(err)?;
     Ok(TorrentSettingsResult { settings: e.settings(), restart_required })
 }
 

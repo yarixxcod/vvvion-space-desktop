@@ -6,6 +6,7 @@ mod proxy;
 #[path = "windows.rs"]
 mod platform;
 mod runtime;
+mod tun;
 #[cfg(not(windows))]
 mod platform {
     use serde::{Deserialize, Serialize};
@@ -60,6 +61,8 @@ pub struct Status {
     active: Option<String>,
     uptime: u64,
     error: Option<&'static str>,
+    mode: &'static str,
+    phase: &'static str,
 }
 
 pub struct Service {
@@ -75,6 +78,7 @@ pub struct Service {
     selected: String,
     active: Option<String>,
     error: Option<&'static str>,
+    phase: &'static str,
     refresh_block: Option<Instant>,
     settings: Settings,
     retry: Option<(Instant, u32)>,
@@ -126,6 +130,7 @@ impl Service {
             selected: "auto".into(),
             active: None,
             error: None,
+            phase: "off",
             refresh_block: None,
             settings,
             retry: None,
@@ -461,10 +466,17 @@ impl Service {
         platform::restore_proxy(&backup)
             .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))?;
         self.error = None;
+        self.phase = if self.settings.capture == vvvion_vpn::Capture::Tun { "elevating" } else { "connecting" };
         let profiles = self.active_profiles().cloned().collect::<Vec<_>>();
-        match Session::start(&profiles, Some(&backup), &selected, &self.settings).await {
+        let started = if self.settings.capture == vvvion_vpn::Capture::Tun {
+            Session::start_tun(&profiles, &selected, &self.settings).await
+        } else {
+            Session::start(&profiles, Some(&backup), &selected, &self.settings).await
+        };
+        match started {
             Ok(session) => {
                 self.session_tags = self.node_tags();
+                self.phase = "up";
                 self.session = Some(session);
                 self.session_account = self
                     .account
@@ -475,6 +487,11 @@ impl Service {
                 Ok(self.status())
             }
             Err(e) => {
+                self.phase = match e.0 {
+                    "Отказано в доступе. VPN не включён. Можно использовать системный прокси." => "denied",
+                    "Переустановите приложение для всех пользователей" => "unavailable",
+                    _ => "error",
+                };
                 self.error = Some(e.0);
                 Err(e)
             }
@@ -525,6 +542,14 @@ impl Service {
                 .as_ref()
                 .map_or(0, |s| s.running_since.elapsed().as_secs()),
             error: self.error,
+            mode: if self.settings.capture == vvvion_vpn::Capture::Tun { "tun" } else { "systemProxy" },
+            phase: if self.retry.is_some() {
+                "reconnecting"
+            } else if self.session.is_some() {
+                "up"
+            } else {
+                self.phase
+            },
         }
     }
 
@@ -541,6 +566,7 @@ impl Service {
         self.session_tags.clear();
         self.active = None;
         self.error = None;
+        self.phase = "off";
         if let Some(mut session) = self.session.take() {
             session.stop()?;
         }
@@ -569,7 +595,11 @@ impl Service {
     }
 
     pub fn socks_port(&self) -> Option<u16> {
-        self.session.as_ref().map(|session| session.proxy_port())
+        self.session.as_ref().filter(|session| !session.tun).map(|session| session.proxy_port())
+    }
+
+    pub fn captures_all(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| session.tun)
     }
 
     fn node_tags(&self) -> Vec<String> {
