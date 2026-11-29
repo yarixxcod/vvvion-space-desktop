@@ -142,6 +142,17 @@ jobs:
               if ($signature.Length -eq 0) { throw "Empty signature: $($signature.Name)" }
             }
           }
+          # GitHub release upload replaces spaces in asset names with dots.
+          # Rename first so SHA256SUMS and latest.json match the published name.
+          Get-ChildItem $out -File | ForEach-Object {
+            $safe = $_.Name.Replace(' ', '.')
+            if ($safe -ne $_.Name) {
+              Rename-Item -LiteralPath $_.FullName -NewName $safe
+            }
+          }
+          $exe = @(Get-ChildItem "$out/*.exe")[0]
+          $msi = @(Get-ChildItem "$out/*.msi")[0]
+          $installers = @($exe, $msi)
           $installers | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
           } | Set-Content -Encoding ascii "$out/SHA256SUMS"
