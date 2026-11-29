@@ -82,13 +82,13 @@ export function Sidebar(props: {
       <div className="nav-spacer" />
       {media && media.title && (
         <div className="mini-player" title={`${media.title}${media.artist ? " — " + media.artist : ""}`}>
-          <button className="icon-btn" title="Предыдущий" onClick={() => void api.media("previoustrack")}>
+          <button className="icon-btn" title="Предыдущий" aria-label="Предыдущий трек" onClick={() => void api.media("previoustrack")}>
             <Icon name="prev" size={14} />
           </button>
-          <button className="icon-btn play" title={media.playing ? "Пауза" : "Играть"} onClick={() => void api.media("toggle")}>
+          <button className="icon-btn play" title={media.playing ? "Пауза" : "Играть"} aria-label={media.playing ? "Пауза" : "Играть"} onClick={() => void api.media("toggle")}>
             <Icon name={media.playing ? "pause" : "play"} size={16} />
           </button>
-          <button className="icon-btn" title="Следующий" onClick={() => void api.media("nexttrack")}>
+          <button className="icon-btn" title="Следующий" aria-label="Следующий трек" onClick={() => void api.media("nexttrack")}>
             <Icon name="next" size={14} />
           </button>
         </div>
@@ -99,10 +99,10 @@ export function Sidebar(props: {
             <Icon name="offline" size={18} />
           </span>
         )}
-        <button className="icon-btn" title="Назад (Alt+←)" onClick={() => void api.siteHistory(true)}>
+        <button className="icon-btn" title="Назад (Alt+←)" aria-label="Назад" onClick={() => void api.siteHistory(true)}>
           <Icon name="back" size={18} />
         </button>
-        <button className="icon-btn" title="Обновить страницу (F5)" onClick={() => void api.siteReload()}>
+        <button className="icon-btn" title="Обновить страницу (F5)" aria-label="Обновить страницу" onClick={() => void api.siteReload()}>
           <Icon name="reload" size={18} />
         </button>
       </div>

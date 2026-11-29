@@ -19,17 +19,37 @@ const duration = (seconds: number) =>
   [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map((part) => String(part).padStart(2, "0")).join(":");
 
-const vpnSpeed = (value: number) => value > 0 ? speed(value) : "0 Б/с";
+const vpnSpeed = (value: number) => speed(Math.max(0, value));
+
+function smoothSeries(history: [number, number][]): [number, number][] {
+  let down = 0;
+  let up = 0;
+  return history.map(([nextDown, nextUp]) => {
+    down = down * 0.55 + nextDown * 0.45;
+    up = up * 0.55 + nextUp * 0.45;
+    return [down, up];
+  });
+}
 
 function TrafficChart({ history }: { history: [number, number][] }) {
-  const limit = Math.max(1, ...history.flat());
-  const points = (key: 0 | 1) => history.map((pair, i) =>
-    `${(i + 60 - history.length) * 6},${89 - 80 * pair[key] / limit}`).join(" ");
+  const idle = history.length === 0 || history.every(([down, up]) => down <= 0 && up <= 0);
+  if (idle) return <p className="vpn-chart-idle">Ждём трафик</p>;
+  const smoothed = smoothSeries(history);
+  const limit = Math.max(1, ...smoothed.flat());
+  const points = (key: 0 | 1) => smoothed.map((pair, i) =>
+    `${(i + 60 - smoothed.length) * 6},${89 - 80 * pair[key] / limit}`).join(" ");
   return <svg viewBox="0 0 354 90" preserveAspectRatio="none" role="img" aria-label="Скорость загрузки и отдачи за 60 секунд">
     <path d="M0 30H354 M0 60H354 M0 89H354" className="vpn-chart-grid" />
     <polyline points={points(0)} className="vpn-chart-down" />
     <polyline points={points(1)} className="vpn-chart-up" />
   </svg>;
+}
+
+function quotaHeadline(total: number | null, used: number | null, remaining: number | null) {
+  if (remaining !== null) return `Осталось ${bytes(remaining)}`;
+  if (total === 0) return "Без лимита трафика";
+  if (total !== null && total > 0 && used === null) return `Лимит ${bytes(total)} · сервер не сообщает расход`;
+  return "Остаток трафика неизвестен";
 }
 
 function Quota({ profile }: { profile: VpnProfile }) {
@@ -39,7 +59,7 @@ function Quota({ profile }: { profile: VpnProfile }) {
   const remaining = used !== null && total !== null && total > 0 ? Math.max(0, total - used) : null;
   return <div className="vpn-quota">
     <div className="vpn-quota-title">
-      <strong>{remaining !== null ? `Осталось ${bytes(remaining)}` : total === 0 ? "Без лимита трафика" : "Остаток трафика неизвестен"}</strong>
+      <strong>{quotaHeadline(total, used, remaining)}</strong>
       <span>{expire ? `До ${new Date(expire * 1000).toLocaleDateString("ru")}` : "Срок не указан"}</span>
     </div>
     {total != null && total > 0 && used !== null && <progress aria-label="Расход квоты" value={Math.min(used, total)} max={total} />}
@@ -252,13 +272,16 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
     <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-tab-${tab}`}>
       {tab === 0 && <div className="vpn-dashboard">
         <section className="vpn-card vpn-connect">
-          <button className={`vpn-power ${status.connected ? "is-connected" : ""}`} disabled={busy || (!status.connected && !available.length)}
+          <button className={`vpn-power ${status.connected ? "is-connected" : ""} ${status.error && !status.connected ? "is-error" : ""}`} disabled={busy || (!status.connected && !status.reconnecting && !available.length)}
             aria-label={status.connected || status.reconnecting ? "Отключить VPN" : "Подключить VPN"}
-            onClick={() => void run(async () => update(status.connected || status.reconnecting ? await api.vpnDisconnect() : await api.vpnConnect(selected)))}>
+            onClick={() => { void run(async () => update(status.connected || status.reconnecting ? await api.vpnDisconnect() : await api.vpnConnect(selected))); }}>
             <Icon name="power" />
           </button>
-          <h2 aria-live="polite">{status.connected ? "Подключено" : status.reconnecting ? "Переподключение" : "Отключено"}</h2>
+          <h2 aria-live="polite">{status.reconnecting ? "Переподключение" : status.error && !status.connected ? "Ошибка" : status.connected ? "Подключено" : busy ? "Подключение…" : "Отключено"}</h2>
           <p>{activeNode?.name || (available.length ? "Автовыбор" : "Добавьте сервер или подписку")}</p>
+          <p className="vpn-mode-note">Системный прокси. Браузеры и программы, которые его используют, идут через VPN. Торренты и остальные приложения могут идти напрямую.</p>
+          {status.error && !status.connected && !status.reconnecting &&
+            <button className="btn" disabled={busy || !available.length} onClick={() => { void run(async () => update(await api.vpnConnect(selected))); }}>Повторить</button>}
           {activeNode && <p>{activeNode.kind} · {activeNode.transport.toUpperCase()}</p>}
           {status.connected && <time>{duration(status.uptime)}</time>}
         </section>
@@ -355,7 +378,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
       </section>}
       {tab === 3 && <div className="vpn-settings">
         <Group title="Системный прокси Windows">
-          <Item label="Режим подключения" hint="Трафик UDP, DNS и приложений со своим сетевым стеком может идти напрямую." />
+          <Item label="Режим подключения" hint="Сейчас включён системный прокси. Браузеры и программы, которые его используют, идут через VPN. Торренты и остальные приложения могут идти напрямую." />
           <Item label="Восстановление прокси">
             {() => <button className="m3-btn tonal" disabled={busy} onClick={() => void run(async () => update(await api.vpnDisconnect()))}>
               Восстановить настройки
@@ -401,7 +424,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
         </fieldset>}
         {status.connected && <p>Для изменения настроек отключите VPN.</p>}
         <Group title="Диагностика">
-          <Item label="Проверка выбранного сервера" hint="TCP для VLESS, запрос через узел, DNS-over-HTTPS и загрузка 100 КиБ.">
+          <Item label="Проверка выбранного сервера" hint="Сайт VVVion всегда идёт напрямую. Проверка: TCP для VLESS, запрос через узел, DNS-over-HTTPS и загрузка 100 КиБ.">
             {() => <button className="m3-btn tonal" disabled={busy || !available.length} onClick={() => void run(async () => {
               setDiagnosis("");
               const result = await api.vpnDiagnostics(activeTag === "auto" || !available.includes(activeTag) ? available[0] : activeTag);
