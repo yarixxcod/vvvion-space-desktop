@@ -6,6 +6,7 @@
 //! engine is only reachable through Rust calls (Tauri commands in the desktop app).
 
 pub mod model;
+pub mod motw;
 pub mod network;
 pub mod sanitize;
 pub mod settings;
@@ -84,6 +85,18 @@ pub fn free_space(path: &Path) -> Option<u64> {
         p = cur.parent();
     }
     None
+}
+
+fn mark_completed_motw(h: &librqbit::ManagedTorrent) {
+    let folder = h.output_folder().to_path_buf();
+    let _ = h.with_metadata(|meta| {
+        for file in &meta.file_infos {
+            if file.attrs.padding || !sanitize::is_risky(&file.relative_filename) {
+                continue;
+            }
+            let _ = motw::mark(&folder.join(&file.relative_filename));
+        }
+    });
 }
 
 fn hash_of(h: &librqbit::ManagedTorrent) -> String {
@@ -880,6 +893,10 @@ impl Engine {
                 if meta.completed_at.is_none() {
                     meta.completed_at = Some(now());
                 }
+                if !meta.motw_marked {
+                    mark_completed_motw(h);
+                    meta.motw_marked = true;
+                }
                 if !meta.notified {
                     meta.notified = true;
                     let _ = self.events.send(EngineEvent::Completed {
@@ -934,6 +951,7 @@ impl Engine {
                 m.queued = meta.queued;
                 m.completed_at = meta.completed_at.or(m.completed_at);
                 m.notified |= meta.notified;
+                m.motw_marked |= meta.motw_marked;
                 m.error_notified = meta.error_notified;
                 if meta.seeding_stopped {
                     m.seeding_stopped = true;

@@ -79,6 +79,45 @@ fn clip(s: &str, n: usize) -> String {
     s.chars().filter(|c| !c.is_control() || *c == '\n').take(n).collect()
 }
 
+fn display_name(name: &str) -> String {
+    let cleaned: String = name.chars().filter(|c| !c.is_control()).take(120).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() { "торрент".into() } else { cleaned.to_string() }
+}
+
+/// Same id inside a short window is one notification. An empty id is never deduped.
+fn duplicate_notification(id: &str) -> bool {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static SEEN: Mutex<VecDeque<(String, Instant)>> = Mutex::new(VecDeque::new());
+    let id = id.trim();
+    if id.is_empty() {
+        return false;
+    }
+    let id = clip(id, 80);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    seen.retain(|(_, at)| now.duration_since(*at) < Duration::from_secs(120));
+    if seen.iter().any(|(known, _)| known == &id) {
+        return true;
+    }
+    seen.push_back((id, now));
+    if seen.len() > 64 {
+        seen.pop_front();
+    }
+    false
+}
+
+fn decode_base64(value: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let compact: String = value.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD
+        .decode(&compact)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&compact))
+        .ok()
+}
+
 pub fn valid_magnet(uri: &str) -> bool {
     let l = uri.trim();
     l.len() <= 8192 && l.get(..20).is_some_and(|p| p.eq_ignore_ascii_case("magnet:?xt=urn:btih:"))
@@ -108,21 +147,20 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
             }
         }
         SiteAction::TorrentFile { name, data } => {
-            use base64_decode::decode;
             if data.len() > 22 * 1024 * 1024 {
                 return Err("файл слишком большой".into());
             }
-            let bytes = decode(&data).ok_or("повреждённые данные")?;
+            let bytes = decode_base64(&data).ok_or("повреждённые данные")?;
             let engine = engine(&state)?;
             crate::show_main(&app);
             set_mode(&app, "native");
-            let _ = name;
+            let label = display_name(&name);
             match engine.preview_bytes(bytes.into()).await {
                 Ok(p) => {
                     let _ = app.emit_to("shell", "torrent-preview", &p);
                 }
                 Err(e) => {
-                    let _ = app.emit_to("shell", "toast", format!("Не удалось открыть торрент: {e:#}"));
+                    let _ = app.emit_to("shell", "toast", format!("Не удалось открыть «{label}»: {e:#}"));
                 }
             }
         }
@@ -146,10 +184,12 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
             *state.media.lock() = m;
         }
         SiteAction::Notify { id, title, body, only_when_background } => {
-            let _ = id;
             let title = clip(title.trim(), 80);
             if title.is_empty() {
                 return Err("пустой заголовок".into());
+            }
+            if duplicate_notification(&id) {
+                return Ok(());
             }
             if only_when_background {
                 let visible_and_focused = app
@@ -183,59 +223,6 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
         }
     }
     Ok(())
-}
-
-mod base64_decode {
-    pub fn decode(s: &str) -> Option<Vec<u8>> {
-        fn val(c: u8) -> Option<u8> {
-            match c {
-                b'A'..=b'Z' => Some(c - b'A'),
-                b'a'..=b'z' => Some(c - b'a' + 26),
-                b'0'..=b'9' => Some(c - b'0' + 52),
-                b'+' => Some(62),
-                b'/' => Some(63),
-                _ => None,
-            }
-        }
-        let bytes: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
-        let trimmed: &[u8] = {
-            let mut end = bytes.len();
-            while end > 0 && bytes[end - 1] == b'=' {
-                end -= 1;
-            }
-            &bytes[..end]
-        };
-        let mut out = Vec::with_capacity(trimmed.len() * 3 / 4);
-        for chunk in trimmed.chunks(4) {
-            let mut buf = [0u8; 4];
-            for (i, c) in chunk.iter().enumerate() {
-                buf[i] = val(*c)?;
-            }
-            let n = chunk.len();
-            if n < 2 {
-                return None;
-            }
-            out.push((buf[0] << 2) | (buf[1] >> 4));
-            if n > 2 {
-                out.push((buf[1] << 4) | (buf[2] >> 2));
-            }
-            if n > 3 {
-                out.push((buf[2] << 6) | buf[3]);
-            }
-        }
-        Some(out)
-    }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn roundtrip() {
-            assert_eq!(super::decode("aGVsbG8=").unwrap(), b"hello");
-            assert_eq!(super::decode("aGVsbG8hIQ==").unwrap(), b"hello!!");
-            assert_eq!(super::decode("YWJj").unwrap(), b"abc");
-            assert!(super::decode("@@@@").is_none());
-        }
-    }
 }
 
 // ------------------------------------------------------------------ app
@@ -727,5 +714,13 @@ mod site_bridge_tests {
         assert!(matches!(m, SiteAction::Magnet { .. }));
         assert_eq!(clip("a\u{0007}b\nc", 10), "ab\nc");
         assert_eq!(clip(&"я".repeat(100), 80).chars().count(), 80);
+        assert_eq!(decode_base64("aGVsbG8=").as_deref(), Some(b"hello".as_slice()));
+        assert_eq!(decode_base64("aGVs bG8").as_deref(), Some(b"hello".as_slice()));
+        assert!(decode_base64("@@@@").is_none());
+        assert_eq!(display_name("  setup.exe\u{0007} "), "setup.exe");
+        assert_eq!(display_name("   "), "торрент");
+        assert!(!duplicate_notification(""));
+        assert!(!duplicate_notification("msg:1"));
+        assert!(duplicate_notification("msg:1"));
     }
 }
