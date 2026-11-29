@@ -14,6 +14,12 @@ const routingOptions: { value: VpnSettings["routing"]; label: string }[] = [
   { value: "all", label: "Всё" }, { value: "regionalDirect", label: "РФ и КЗ напрямую" },
   { value: "blockedOnly", label: "Только по списку" },
 ];
+const tunDnsHint: Record<VpnSettings["routing"], string> = {
+  all: "DNS доменов через VPN идёт по DoH. VVVion Space и прямые исключения используют системный DNS.",
+  regionalDirect: "DNS региональных и прямых доменов идёт через системный резолвер. Остальные запросы идут по DoH через VPN.",
+  blockedOnly: "DNS доменов из списка блокировок и правил «Через VPN» идёт по DoH через VPN. Остальные запросы идут напрямую.",
+};
+
 const captureOptions: { value: VpnSettings["capture"]; label: string }[] = [
   { value: "systemProxy", label: "Системный прокси" },
   { value: "tun", label: "TUN" },
@@ -442,7 +448,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
               checked={preferences.fragment} onChange={(value) => changeSetting("fragment", value)} />
           </Group>
           <Group title="Маршрутизация">
-            <Item label="Режим">
+            <Item label="Режим" hint={preferences.capture === "tun" ? tunDnsHint[preferences.routing] : undefined}>
               {(ids) => <Segmented value={preferences.routing} options={routingOptions} labelledBy={ids.label}
                 onChange={(value) => changeSetting("routing", value)} />}
             </Item>
@@ -453,8 +459,10 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
                     spellCheck={false} onChange={(event) => changeSetting(key, event.target.value)} />
                 </label>)}
             </div>
-            <Item label="DNS-over-HTTPS" hint="Пустое поле использует системный DNS. Адрес VPN-узла всегда разрешается напрямую.">
-              {(ids) => <input type="url" aria-labelledby={ids.label} value={preferences.doh} placeholder="https://…/dns-query"
+            <Item label="DNS-over-HTTPS" hint={preferences.capture === "tun"
+              ? "По умолчанию используется Cloudflare (1.1.1.1). Имя VPN-узла и имя заданного DoH-сервера разрешаются системным DNS."
+              : "Пустое поле использует системный DNS. Адрес VPN-узла всегда разрешается напрямую."}>
+              {(ids) => <input type="url" aria-labelledby={ids.label} value={preferences.doh} placeholder={preferences.capture === "tun" ? "https://1.1.1.1/dns-query" : "https://…/dns-query"}
                 maxLength={2048} onChange={(event) => changeSetting("doh", event.target.value)} />}
             </Item>
           </Group>
