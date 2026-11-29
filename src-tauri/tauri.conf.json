@@ -49,6 +49,7 @@
       }
     ],
     "windows": {
+      "signCommand": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ../scripts/sign-windows.ps1 %1",
       "webviewInstallMode": {
         "type": "embedBootstrapper"
       },
