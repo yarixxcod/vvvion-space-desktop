@@ -75,6 +75,16 @@ jobs:
         run: node scripts/fetch-sing-box.mjs
       - name: VPN core and sing-box configuration smoke tests
         run: cargo test --locked -p vvvion-vpn
+      - name: TUN helper tests and sidecar
+        shell: pwsh
+        run: |
+          cargo test --locked -p vvvion-vpn-helper
+          cargo build --release --locked -p vvvion-vpn-helper
+          New-Item -ItemType Directory -Force src-tauri/binaries | Out-Null
+          Copy-Item -Force target/release/vvvion-vpn-helper.exe src-tauri/binaries/vvvion-vpn-helper-x86_64-pc-windows-msvc.exe
+          if (-not (Test-Path src-tauri/binaries/vvvion-vpn-helper-x86_64-pc-windows-msvc.exe)) {
+            throw "TUN helper sidecar was not produced"
+          }
       - name: Inspect sing-box Authenticode
         shell: pwsh
         run: |

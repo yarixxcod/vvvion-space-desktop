@@ -1,0 +1,13 @@
+Wintun
+======
+
+sing-box 1.14.5, as pinned by src-tauri/sidecar/sing-box.lock.json, does not ship a
+separate wintun.dll. The Windows zip contains sing-box.exe, libcronet.dll and LICENSE.
+Wintun 0.14 is memory-loaded from inside sing-box.exe (sing-tun/internal/wintun/memmod).
+VVVion Space does not copy wintun.dll or libcronet.dll next to the app. The existing
+system-proxy smoke test runs sing-box.exe by itself.
+
+Wintun is Copyright (C) 2018-2021 WireGuard LLC. All rights reserved.
+Prebuilt binaries and the license are published at https://www.wintun.net/
+(the "Prebuilt Binaries License" / wireguard-windows license terms distributed with
+Wintun 0.14). This notice is included so the embedded driver is not invisible.

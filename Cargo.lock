@@ -6494,7 +6494,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-space-desktop"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6524,6 +6524,7 @@ dependencies = [
  "uuid",
  "vvvion-torrent",
  "vvvion-vpn",
+ "vvvion-vpn-helper",
  "webview2-com",
  "windows-core",
  "windows-sys 0.61.2",
@@ -6531,7 +6532,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-torrent"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6550,7 +6551,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-vpn"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "ipnet",
@@ -6560,6 +6561,17 @@ dependencies = [
  "serde_yaml",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "vvvion-vpn-helper"
+version = "0.4.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
