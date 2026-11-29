@@ -1,6 +1,7 @@
 /// `dwLocalAddr` / `dwLocalPort` from `MIB_TCPROW_OWNER_PID` are network-order.
 /// The address DWORD's in-memory bytes are the IPv4 octets; the port is a
 /// big-endian u16 in the low half of the DWORD.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn row_is_loopback(local_addr: u32, local_port: u32, port: u16) -> bool {
     local_addr.to_ne_bytes() == [127, 0, 0, 1] && u16::from_be(local_port as u16) == port
 }

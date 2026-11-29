@@ -130,7 +130,7 @@ fn listening_pid(port: u16) -> Option<u32> {
             null_mut(),
             &mut size,
             0,
-            AF_INET,
+            AF_INET as u32,
             TCP_TABLE_OWNER_PID_LISTENER,
             0,
         );
@@ -143,7 +143,7 @@ fn listening_pid(port: u16) -> Option<u32> {
             buf.as_mut_ptr().cast(),
             &mut size,
             0,
-            AF_INET,
+            AF_INET as u32,
             TCP_TABLE_OWNER_PID_LISTENER,
             0,
         ) != 0
@@ -212,7 +212,8 @@ fn terminate_image(target: &Path) {
                     let mut buf = [0u16; 1024];
                     let mut len = buf.len() as u32;
                     if QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) != 0 {
-                        let path = Path::new(&OsString::from_wide(&buf[..len as usize]));
+                        let image = OsString::from_wide(&buf[..len as usize]);
+                        let path = Path::new(&image);
                         if std::fs::canonicalize(path).ok().as_deref() == Some(target) {
                             TerminateProcess(handle, 1);
                         }

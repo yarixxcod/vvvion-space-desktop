@@ -225,18 +225,6 @@ impl Service {
     }
 }
 
-#[cfg(test)]
-mod hook_tests {
-    #[test]
-    fn nsis_hooks_restore_proxy_before_install_and_uninstall() {
-        let text = include_str!("../../windows/hooks.nsh");
-        assert!(text.contains("NSIS_HOOK_PREINSTALL"));
-        assert!(text.contains("NSIS_HOOK_PREUNINSTALL"));
-        assert!(text.contains("--restore-proxy"));
-        assert!(text.contains("vvvion-space-desktop.exe"));
-    }
-}
-
 impl Service {
     async fn load_profile(&mut self, text: &str, name: Option<&str>) -> Result<Profile> {
         let text = text.trim();
@@ -761,4 +749,16 @@ async fn data(request: reqwest::RequestBuilder) -> Result<Value> {
 
 pub fn vpn_url(value: &str) -> bool {
     vvvion_vpn::valid_site_url(value)
+}
+
+#[cfg(test)]
+mod hook_tests {
+    #[test]
+    fn nsis_hooks_restore_proxy_before_install_and_uninstall() {
+        let text = include_str!("../../windows/hooks.nsh");
+        assert!(text.contains("NSIS_HOOK_PREINSTALL"));
+        assert!(text.contains("NSIS_HOOK_PREUNINSTALL"));
+        assert!(text.contains("--restore-proxy"));
+        assert!(text.contains("vvvion-space-desktop.exe"));
+    }
 }

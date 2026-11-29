@@ -2,6 +2,7 @@
 ///
 /// Only when the current proxy server is still exactly the value this app assigned.
 /// A proxy the user changed afterwards is left untouched.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn should_restore(current_server: &[u16], assigned: &[u16]) -> bool {
     !assigned.is_empty() && current_server == assigned
 }
