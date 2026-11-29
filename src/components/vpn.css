@@ -16,6 +16,7 @@
 .vpn-power.is-connected { color: var(--ok); border-color: var(--ok); box-shadow: 0 0 0 9px color-mix(in srgb, var(--ok) 13%, transparent); }
 .vpn-power.is-error { color: var(--danger); border-color: var(--danger); }
 .vpn-mode-note { max-width: 36ch; }
+.vpn-mode-note strong { color: var(--fg); font-weight: 650; }
 .vpn-chart-idle { margin: 8px 0 0; color: var(--muted); }
 .vpn-power:not(:disabled):hover { background: var(--tonal); }
 .vpn-power:disabled { opacity: .6; cursor: default; }

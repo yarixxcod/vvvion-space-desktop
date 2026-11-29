@@ -174,10 +174,13 @@ export interface VpnSettings {
   direct: string; proxy: string; block: string; doh: string;
   fragment: boolean; autoconnect: boolean; reconnect: boolean;
   upMbps: number; downMbps: number; urltestMinutes: number;
+  capture: "systemProxy" | "tun";
 }
 
 export interface VpnStatus {
   connected: boolean; reconnecting: boolean; selected: string; active: string | null; uptime: number; error: string | null;
+  mode: "systemProxy" | "tun";
+  phase: "off" | "connecting" | "elevating" | "up" | "reconnecting" | "error" | "denied" | "unavailable";
 }
 
 export interface VpnSnapshot {
