@@ -674,10 +674,16 @@ pub fn torrent_settings_get(webview: Webview, state: State<'_, AppState>) -> Cmd
 }
 
 #[tauri::command]
-pub fn torrent_settings_set(webview: Webview, state: State<'_, AppState>, settings: TorrentSettings) -> CmdResult<TorrentSettingsResult> {
+pub async fn torrent_settings_set(app: AppHandle, webview: Webview, settings: TorrentSettings) -> CmdResult<TorrentSettingsResult> {
     shell_only(&webview)?;
+    let state = app.state::<AppState>();
     let e = engine(&state)?;
     let restart_required = e.set_settings(settings).map_err(err)?;
+    let port = match state.vpn.get() {
+        Some(vpn) => vpn.lock().await.socks_port(),
+        None => None,
+    };
+    e.set_vpn_socks(port).await.map_err(err)?;
     Ok(TorrentSettingsResult { settings: e.settings(), restart_required })
 }
 

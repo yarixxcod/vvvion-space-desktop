@@ -266,6 +266,10 @@ impl Session {
         Ok(())
     }
 
+    pub fn proxy_port(&self) -> u16 {
+        self.proxy_port
+    }
+
     pub fn probe_client(&self) -> Result<Client> {
         let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{}", self.proxy_port))
             .map_err(|_| Failure("Некорректный адрес локального прокси"))?;

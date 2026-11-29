@@ -98,6 +98,7 @@ export interface TorrentSettings {
   listenPort: number;
   peerLimit: number;
   notifyOnComplete: boolean;
+  viaVpn: boolean;
 }
 
 export interface AppSettings {

@@ -253,6 +253,11 @@ pub fn watch(app: &AppHandle) {
             for (title, message) in vpn.subscription_notices() {
                 crate::notify(&app, title, message);
             }
+            let port = vpn.socks_port();
+            drop(vpn);
+            if let Some(engine) = state.engine.get() {
+                let _ = engine.set_vpn_socks(port).await;
+            }
         }
     });
 }

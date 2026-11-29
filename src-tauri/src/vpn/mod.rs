@@ -568,6 +568,10 @@ impl Service {
         Ok(self.status())
     }
 
+    pub fn socks_port(&self) -> Option<u16> {
+        self.session.as_ref().map(|session| session.proxy_port())
+    }
+
     fn node_tags(&self) -> Vec<String> {
         self.active_profiles()
             .flat_map(|p| {
