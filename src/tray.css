@@ -3,17 +3,17 @@
 body { margin: 0; }
 .tray {
   min-height: 100vh;
-  padding: 13px;
+  padding: 10px;
   border: 1px solid #454365;
   background: radial-gradient(ellipse at 100% 0%, #30274d 0%, #1e1d31 45%, #171823 85%);
 }
-.tray header { display: flex; align-items: center; gap: 10px; margin: 1px 1px 10px; font-size: 15px; }
+.tray header { display: flex; align-items: center; gap: 10px; margin: 1px 1px 8px; font-size: 15px; }
 .tray header img { border-radius: 9px; }
 .tray button {
   display: flex;
   align-items: center;
   width: 100%;
-  padding: 6px 9px;
+  padding: 4px 9px;
   min-height: 31px;
   gap: 9px;
   border: 1px solid transparent;
@@ -27,7 +27,7 @@ body { margin: 0; }
 .tray button:hover, .tray button:focus-visible { background: #39334e; border-color: #5e557a; }
 .tray .tray-primary { background: #c6b7ff; color: #22163f; font-weight: 600; }
 .tray .tray-primary:hover, .tray .tray-primary:focus-visible { background: #d9cfff; }
-.tray-section, .tray-media { margin-top: 7px; border-top: 1px solid #ffffff19; padding-top: 6px; }
+.tray-section, .tray-media { margin-top: 5px; border-top: 1px solid #ffffff19; padding-top: 4px; }
 .tray-media { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .tray-media button { justify-content: center; }
 .tray small { display: block; margin-top: 1px; color: #c8c0df; }
