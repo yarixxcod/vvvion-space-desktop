@@ -67,6 +67,7 @@ pub struct Service {
     profiles: Vec<Profile>,
     account: Option<Profile>,
     account_state: account::SyncState,
+    account_detail: Option<&'static str>,
     session_account: bool,
     session_tags: Vec<String>,
     preview: Option<Profile>,
@@ -117,6 +118,7 @@ impl Service {
             profiles,
             account: None,
             account_state: account::SyncState::default(),
+            account_detail: None,
             session_account: false,
             session_tags: Vec::new(),
             preview: None,
@@ -523,6 +525,13 @@ impl Service {
                 .as_ref()
                 .map_or(0, |s| s.running_since.elapsed().as_secs()),
             error: self.error,
+        }
+    }
+
+    pub(crate) fn account_view(&self) -> account::AccountView {
+        account::AccountView {
+            state: self.account_state,
+            message: self.account_detail,
         }
     }
 

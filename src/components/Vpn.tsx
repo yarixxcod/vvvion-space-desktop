@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { api, on, type VpnAccountState, type VpnProfile, type VpnSettings, type VpnSnapshot, type VpnStatus } from "../api";
+import { api, on, type VpnAccountState, type VpnAccountStatus, type VpnProfile, type VpnSettings, type VpnSnapshot, type VpnStatus } from "../api";
 import { bytes, speed } from "../format";
 import { Icon } from "./Icon";
 import { Group, Item, NumItem, Segmented, ToggleItem } from "./Settings";
@@ -69,6 +69,8 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
   const [status, setStatus] = useState<VpnStatus>(empty);
   const [preferences, setPreferences] = useState<VpnSettings | null>(null);
   const [accountState, setAccountState] = useState<VpnAccountState>("loading");
+  const [accountMessage, setAccountMessage] = useState<string | null>(null);
+  const [manualUrl, setManualUrl] = useState("");
   const [profiles, setProfiles] = useState<VpnProfile[]>([]);
   const [snapshot, setSnapshot] = useState<VpnSnapshot | null>(null);
   const [history, setHistory] = useState<[number, number][]>([]);
@@ -116,11 +118,13 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
     void api.vpnList().then((items) => active && setProfiles(items)).catch((err) => active && setMessage(String(err)));
     void api.vpnSettings().then((settings) => active && setPreferences(settings)).catch((err) => active && setMessage(String(err)));
     const profilesListener = on<VpnProfile[]>("vpn-profiles", (items) => { if (active) { setProfiles(items); setLatency({}); } });
-    const accountListener = on<VpnAccountState>("vpn-account-state", (state) => { if (active) setAccountState(state); });
+    const accountListener = on<VpnAccountStatus>("vpn-account-state", (status) => {
+      if (active) { setAccountState(status.state); setAccountMessage(status.message); }
+    });
     const sync = () => { void api.vpnSyncAccount().catch(() => active && setAccountState("unavailable")); };
     void Promise.all([profilesListener, accountListener]).then(async () => {
-      const state = await api.vpnAccountStatus();
-      if (active) { setAccountState(state); sync(); }
+      const status = await api.vpnAccountStatus();
+      if (active) { setAccountState(status.state); setAccountMessage(status.message); sync(); }
     }).catch(() => active && setAccountState("unavailable"));
     const refresh = () => { if (!document.hidden) sync(); };
     const interval = setInterval(refresh, 75_000);
@@ -270,7 +274,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
       </div>}
       {tab === 0 && <section className="vpn-card vpn-plan">
         <div className="vpn-group-title">
-          <div><h2>VVVion Connect</h2><small role="status">{accountMessages[accountState] ?? accountMessages.loading}</small></div>
+          <div><h2>VVVion Connect</h2><small role="status">{accountMessage || accountMessages[accountState] || accountMessages.loading}</small></div>
           <div className="vpn-actions">
             <button className="btn" onClick={() => { void api.vpnSyncAccount().catch(() => setAccountState("unavailable")); }}>Обновить</button>
             {(accountState === "guest" || accountState === "empty" || accountState === "expired" || accountState === "exhausted") &&
@@ -278,6 +282,21 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
           </div>
         </div>
         {account && <Quota profile={account} />}
+        {accountState === "unavailable" && <form className="vpn-manual" onSubmit={(event) => {
+          event.preventDefault();
+          const url = manualUrl.trim();
+          if (!/^https:\/\/vvvion\.space\/api\/vpn\/[A-Za-z0-9_-]{20,80}$/.test(url)) {
+            setMessage("Нужна ссылка вида https://vvvion.space/api/vpn/…");
+            return;
+          }
+          void run(async () => { setPreview(await api.vpnPreview(url)); setImporting(true); setManualUrl(""); });
+        }}>
+          <label>Ссылка подписки
+            <input value={manualUrl} autoComplete="off" spellCheck={false} placeholder="https://vvvion.space/api/vpn/…"
+              aria-label="Ссылка подписки VVVion" onChange={(event) => setManualUrl(event.target.value)} />
+          </label>
+          <button className="btn" type="submit" disabled={busy || !manualUrl.trim()}>Открыть ссылку</button>
+        </form>}
       </section>}
       {tab === 0 && activeProfile?.subscription && activeProfile.id !== accountId && <section className="vpn-card vpn-plan">
         <h2>{activeProfile.name}</h2><Quota profile={activeProfile} />

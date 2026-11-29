@@ -72,6 +72,9 @@
 .vpn-quota-title strong { color: var(--fg); font-size: 1rem; }
 .vpn-brand-icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 15px; color: var(--tonal-fg); background: var(--tonal); }
 .vpn-plan { display: grid; gap: 13px; margin-top: 14px; }
+.vpn-manual { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.vpn-manual label { display: grid; gap: 6px; flex: 1; min-width: 180px; color: var(--muted); }
+.vpn-manual input { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--subtle); color: var(--fg); }
 .vpn-panel .btn:not(.primary):not(:disabled) { background: var(--tonal); color: var(--tonal-fg); border-color: transparent; }
 .vpn-panel .btn:not(.primary):not(:disabled):hover { background: color-mix(in srgb, var(--tonal) 82%, var(--accent)); }
 .vpn-panel .vpn-node-name { appearance: none; background: transparent; color: var(--fg); font: inherit; cursor: pointer; }

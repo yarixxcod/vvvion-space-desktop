@@ -24,10 +24,10 @@ pub(super) fn emit(app: &AppHandle, status: &Status) {
 pub async fn vpn_account_status(
     app: AppHandle,
     webview: Webview,
-) -> CmdResult<super::account::SyncState> {
+) -> CmdResult<super::account::AccountView> {
     let state = app.state::<AppState>();
     let vpn = service(&webview, &state).await?.lock().await;
-    Ok(vpn.account_state)
+    Ok(vpn.account_view())
 }
 
 #[tauri::command]
