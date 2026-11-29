@@ -382,6 +382,10 @@ fn start_engine(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if std::env::args().any(|arg| arg == "--restore-proxy") {
+        // No window, no Tauri. Used by the NSIS pre-install and pre-uninstall hooks.
+        std::process::exit(vpn::restore_for_uninstall());
+    }
     tracing_subscriber::fmt()
         .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "warn,vvvion=info".into()))
         .init();

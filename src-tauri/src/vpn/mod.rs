@@ -1,5 +1,7 @@
 pub(crate) mod account;
 pub mod commands;
+mod listen;
+mod proxy;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
@@ -12,6 +14,7 @@ mod platform {
     pub fn restore_proxy(_: &Path) -> io::Result<()> {
         Ok(())
     }
+    pub fn stop_bundled_core() {}
     pub fn apply_proxy(_: &Path, _: u16) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
@@ -79,8 +82,25 @@ pub struct Service {
 }
 
 pub fn recover(data_dir: &Path) -> Result<()> {
+    // Same predicate as `--restore-proxy`: if the user replaced our proxy, do not write it back.
     platform::restore_proxy(&data_dir.join("vpn/proxy-backup.bin"))
         .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))
+}
+
+/// Roaming data directory Tauri uses for identifier `space.vvvion.desktop`.
+pub fn app_data_dir() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("space.vvvion.desktop")
+}
+
+/// Installer/uninstaller entry: no window, no logs of proxy values.
+pub fn restore_for_uninstall() -> i32 {
+    platform::stop_bundled_core();
+    match recover(&app_data_dir()) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
 }
 
 impl Service {
@@ -201,7 +221,21 @@ impl Service {
         }
         messages
     }
+}
 
+#[cfg(test)]
+mod hook_tests {
+    #[test]
+    fn nsis_hooks_restore_proxy_before_install_and_uninstall() {
+        let text = include_str!("../../windows/hooks.nsh");
+        assert!(text.contains("NSIS_HOOK_PREINSTALL"));
+        assert!(text.contains("NSIS_HOOK_PREUNINSTALL"));
+        assert!(text.contains("--restore-proxy"));
+        assert!(text.contains("vvvion-space-desktop.exe"));
+    }
+}
+
+impl Service {
     async fn load_profile(&mut self, text: &str, name: Option<&str>) -> Result<Profile> {
         let text = text.trim();
         let mut profile = if text.starts_with("https://") && !text.contains(char::is_whitespace) {
