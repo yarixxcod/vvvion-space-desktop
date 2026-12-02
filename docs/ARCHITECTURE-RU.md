@@ -1,6 +1,6 @@
 # VVVion Space Desktop — архитектура
 
-## VVVion VPN
+## Connect
 
 `vvvion-vpn` разбирает ссылки и подписки, готовит ограниченную модель outbound и генерирует конфигурацию. `src-tauri/src/vpn` хранит профили через Windows DPAPI, проверяет и запускает отдельный sidecar, меняет системный прокси и опрашивает локальный Clash API. Конфиг передаётся через stdin. Windows Job Object завершает sidecar при потере процесса приложения.
 

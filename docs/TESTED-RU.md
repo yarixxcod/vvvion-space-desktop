@@ -1,6 +1,6 @@
 # Что реально проверено (VVVion Space Desktop 0.4.2)
 
-## VVVion VPN 0.4.2
+## Connect 0.4.2
 
 В `crates/vpn-core` добавлены тесты разборов VLESS/Hysteria2, JSON, base64, квоты, проверки URL. В Windows CI тесты запускают sing-box 1.14.5 через `check` для шести синтетических конфигураций (три режима маршрутизации × фрагментация TLS) и проверяют loopback `/version` и `/traffic`.
 

@@ -45,7 +45,9 @@ fn make_node(
         "udp"
     } else {
         match get("type") {
-            "" | "none" => "tcp",
+            "" | "none" | "raw" => "tcp",
+            "websocket" => "ws",
+            "http-upgrade" => "httpupgrade",
             s => s,
         }
     };
@@ -89,6 +91,7 @@ fn make_node(
             let ports = get("mport")
                 .split(',')
                 .map(|part| {
+                    let part = part.trim();
                     let (a, b) = part.split_once(['-', ':']).unwrap_or((part, part));
                     let first = a.parse::<u16>().ok()?;
                     let last = b.parse::<u16>().ok()?;
@@ -97,7 +100,8 @@ fn make_node(
                 .collect::<Option<Vec<_>>>()?;
             output.as_object_mut()?.remove("server_port");
             output["server_ports"] = json!(ports);
-            output["hop_interval"] = json!("30s");
+            let interval = get("hopInterval");
+            output["hop_interval"] = json!(if interval.is_empty() { "30s" } else { interval });
         }
         for key in ["up", "down"] {
             if let Ok(rate) = get(key).parse::<u32>() {
@@ -137,8 +141,50 @@ fn make_node(
                 }
                 value["service_name"] = json!(get("serviceName"));
             } else if matches!(transport, "ws" | "http" | "httpupgrade") {
-                if !get("path").is_empty() {
-                    value["path"] = json!(get("path"));
+                let mut path = get("path").to_owned();
+                if transport == "ws" {
+                    let mut data = get("ed").to_owned();
+                    let mut header = get("eh").to_owned();
+                    // Xray subscription URLs may put the byte limit in the WS path query.
+                    if let Some((base, query)) = path.split_once('?') {
+                        let mut remaining = url::form_urlencoded::Serializer::new(String::new());
+                        let mut stripped = false;
+                        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+                            if key == "ed" {
+                                if data.is_empty() {
+                                    data = value.into_owned();
+                                    if header.is_empty() {
+                                        header = "Sec-WebSocket-Protocol".into();
+                                    }
+                                }
+                                stripped = true;
+                            } else {
+                                remaining.append_pair(&key, &value);
+                            }
+                        }
+                        if stripped {
+                            let remaining = remaining.finish();
+                            path = if remaining.is_empty() {
+                                base.into()
+                            } else {
+                                format!("{base}?{remaining}")
+                            };
+                        }
+                    }
+                    if !data.is_empty() {
+                        let Ok(limit) = data.parse::<u32>() else {
+                            return unsupported(node, "Неверный размер ранних данных WebSocket");
+                        };
+                        if limit > 0 {
+                            value["max_early_data"] = json!(limit);
+                            if !header.is_empty() {
+                                value["early_data_header_name"] = json!(header);
+                            }
+                        }
+                    }
+                }
+                if !path.is_empty() {
+                    value["path"] = json!(path);
                 }
                 if !get("host").is_empty() {
                     match transport {
@@ -160,6 +206,13 @@ fn make_node(
         };
         let mut tls = json!({"enabled":true,"server_name":sni});
         let insecure = matches!(get("insecure"), "1" | "true");
+        if !hy && !get("alpn").is_empty() {
+            tls["alpn"] = json!(get("alpn")
+                .split(',')
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .collect::<Vec<_>>());
+        }
         if hy {
             tls["alpn"] = json!(["h3"]);
             if let Some(raw) = fields.get("pinSHA256") {
@@ -205,7 +258,7 @@ pub fn parse_link(line: &str) -> Option<Node> {
         return None;
     }
     let (scheme, tail) = line.split_once("://")?;
-    let kind = match scheme {
+    let kind = match scheme.to_ascii_lowercase().as_str() {
         "vless" => "vless",
         "hy2" | "hysteria2" => "hysteria2",
         _ => return None,
@@ -241,8 +294,17 @@ pub fn parse_link(line: &str) -> Option<Node> {
     if let Some(ports) = hopping {
         fields.insert("mport".into(), ports.into());
     }
-    if !fields.contains_key("insecure") && fields.get("allowInsecure").is_some_and(|v| v == "1") {
-        fields.insert("insecure".into(), "1".into());
+    for (preferred, alias) in [
+        ("insecure", "allowInsecure"),
+        ("obfs-password", "obfsPassword"),
+        ("hopInterval", "hop-interval"),
+        ("mport", "ports"),
+        ("ed", "maxEarlyData"),
+        ("eh", "earlyDataHeaderName"),
+    ] {
+        if let Some(value) = fields.get(alias).cloned() {
+            fields.entry(preferred.into()).or_insert(value);
+        }
     }
     make_node(
         kind,
@@ -318,12 +380,43 @@ pub fn from_object(entry: &Value) -> Option<Node> {
         &[at(json_reality, "short_id"), at(clash_reality, "short-id")],
     );
     set("type", &[at(transport, "type"), get("network").into()]);
+    set("encryption", &[get("encryption").into()]);
+    let number = |value: Option<&Value>| {
+        value
+            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+            .unwrap_or_default()
+    };
     let ws = entry.get("ws-opts").and_then(Value::as_object);
-    set("path", &[at(transport, "path"), at(ws, "path")]);
+    let upgrade = entry.get("http-upgrade-opts").and_then(Value::as_object);
+    set(
+        "path",
+        &[at(transport, "path"), at(ws, "path"), at(upgrade, "path")],
+    );
+    set(
+        "ed",
+        &[
+            number(transport.and_then(|m| m.get("max_early_data"))),
+            number(ws.and_then(|m| m.get("max-early-data"))),
+        ],
+    );
+    set(
+        "eh",
+        &[
+            at(transport, "early_data_header_name"),
+            at(ws, "early-data-header-name"),
+        ],
+    );
     set(
         "host",
         &[
             at(transport, "host"),
+            at(upgrade, "host"),
+            at(
+                transport
+                    .and_then(|m| m.get("headers"))
+                    .and_then(Value::as_object),
+                "Host",
+            ),
             at(
                 ws.and_then(|m| m.get("headers")).and_then(Value::as_object),
                 "Host",
@@ -359,6 +452,26 @@ pub fn from_object(entry: &Value) -> Option<Node> {
         })
         .unwrap_or_default();
     set("mport", &[ports, get("ports").into()]);
+    set(
+        "hopInterval",
+        &[get("hop_interval").into(), get("hop-interval").into()],
+    );
+    if let Some(alpn) = tls
+        .and_then(|m| m.get("alpn"))
+        .or_else(|| entry.get("alpn"))
+    {
+        let alpn = alpn
+            .as_array()
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_else(|| alpn.as_str().unwrap_or_default().to_owned());
+        set("alpn", &[alpn]);
+    }
     for key in ["up", "down"] {
         let mbps = entry
             .get(format!("{key}_mbps"))
@@ -419,6 +532,36 @@ pub fn from_object(entry: &Value) -> Option<Node> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modern_transport_aliases_preserve_connection_options() {
+        let vless = "VLESS://00000000-0000-0000-0000-000000000001@example.org:443";
+        let raw = parse_link(&format!("{vless}?type=raw&security=tls&alpn=h2,http%2F1.1"))
+            .unwrap()
+            .outbound
+            .unwrap();
+        assert!(raw.get("transport").is_none());
+        assert_eq!(raw["tls"]["alpn"], json!(["h2", "http/1.1"]));
+        let ws = parse_link(&format!(
+            "{vless}?type=websocket&path=%2Fws%3Fed%3D2048%26name%3Dtest"
+        ))
+        .unwrap()
+        .outbound
+        .unwrap();
+        assert_eq!(ws["transport"]["path"], "/ws?name=test");
+        assert_eq!(ws["transport"]["max_early_data"], 2048);
+        assert_eq!(
+            ws["transport"]["early_data_header_name"],
+            "Sec-WebSocket-Protocol"
+        );
+        assert_eq!(from_object(&ws).unwrap().outbound.as_ref(), Some(&ws));
+        let hopping = parse_link("hy2://secret@example.org?ports=443,2000-3000&hop-interval=15s")
+            .unwrap()
+            .outbound
+            .unwrap();
+        assert_eq!(hopping["server_ports"], json!(["443:443", "2000:3000"]));
+        assert_eq!(hopping["hop_interval"], "15s");
+    }
 
     #[test]
     fn vless_transports() {

@@ -43,6 +43,7 @@ pub(crate) enum SiteAction {
     Shortcut { key: String },
     TorrentFile { name: String, data: String },
     Path { path: String },
+    Appearance { theme: String },
     Media { playing: bool, title: String, artist: String },
     /// A site notification (new message, AI answer ready…) shown as a Windows notification.
     Notify {
@@ -166,8 +167,22 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
         }
         SiteAction::Path { path } => {
             if let Some(p) = nav::safe_site_path(&path) {
-                state.settings.lock().last_path = p.clone();
+                let account = p.strip_prefix("/?").is_some_and(|query| {
+                    url::form_urlencoded::parse(query.as_bytes()).any(|(key, value)| key == "desktop" && value == "account")
+                });
+                if !account {
+                    state.settings.lock().last_path = p.clone();
+                }
                 let _ = app.emit_to("shell", "site-path", p);
+            }
+        }
+        SiteAction::Appearance { theme } => {
+            if matches!(theme.as_str(), "light" | "dark") {
+                let mut current = state.site_theme.lock();
+                if current.as_ref() != Some(&theme) {
+                    *current = Some(theme.clone());
+                    let _ = app.emit_to("shell", "site-theme", theme);
+                }
             }
         }
         SiteAction::Media { playing, title, artist } => {
@@ -180,8 +195,9 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
                 };
                 let _ = tray.set_tooltip(Some(tip));
             }
+            *state.media.lock() = m.clone();
             let _ = app.emit_to("shell", "media-state", &m);
-            *state.media.lock() = m;
+            let _ = app.emit_to("tray", "media-state", &m);
         }
         SiteAction::Notify { id, title, body, only_when_background } => {
             let title = clip(title.trim(), 80);
@@ -241,6 +257,9 @@ pub fn shell_ready(app: AppHandle, webview: Webview) -> CmdResult<()> {
     shell_only(&webview)?;
     let state = app.state::<AppState>();
     state.shell_ready.store(true, Ordering::SeqCst);
+    if let Some(theme) = state.site_theme.lock().clone() {
+        let _ = app.emit_to("shell", "site-theme", theme);
+    }
     let pending: Vec<OpenRequest> = std::mem::take(&mut *state.pending.lock());
     for r in pending {
         handle_open(&app, r);
@@ -507,7 +526,9 @@ pub fn media_control(app: AppHandle, webview: Webview, action: String) -> CmdRes
 
 #[tauri::command]
 pub fn media_state(webview: Webview, state: State<'_, AppState>) -> CmdResult<MediaState> {
-    shell_only(&webview)?;
+    if webview.label() != "tray" {
+        shell_only(&webview)?;
+    }
     Ok(state.media.lock().clone())
 }
 

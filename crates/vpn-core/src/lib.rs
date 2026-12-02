@@ -133,20 +133,28 @@ pub fn parse(body: &str) -> Result<Profile, &'static str> {
         interval: 3600,
         updated: 0,
     };
-    if input.starts_with('{')
+    let json_input = input.starts_with(['{', '[']);
+    if json_input
         || input
             .lines()
             .any(|line| line.trim_start().starts_with("proxies:"))
     {
-        let parsed: Value = if input.starts_with('{') {
+        let parsed: Value = if json_input {
             serde_json::from_str(input).map_err(|_| "Некорректный JSON")?
         } else {
             serde_yaml::from_str(input).map_err(|_| "Некорректный YAML")?
         };
         let entries = parsed
-            .get("outbounds")
-            .or_else(|| parsed.get("proxies"))
-            .and_then(Value::as_array)
+            .as_array()
+            .map(Vec::as_slice)
+            .or_else(|| {
+                parsed
+                    .get("outbounds")
+                    .or_else(|| parsed.get("proxies"))
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+            })
+            .or_else(|| parsed.get("type").map(|_| std::slice::from_ref(&parsed)))
             .ok_or("В подписке нет списка серверов")?;
         if entries.len() > MAX_NODES {
             return Err("В подписке больше 500 узлов");
@@ -384,12 +392,22 @@ mod tests {
     #[test]
     fn tun_config_captures_both_stacks_and_keeps_lan_direct() {
         let profile = fixture();
-        let settings = Settings { capture: Capture::Tun, routing: Routing::All, ..Settings::default() };
+        let settings = Settings {
+            capture: Capture::Tun,
+            routing: Routing::All,
+            ..Settings::default()
+        };
         let rules = Path::new("rules");
         let value = config(
             std::slice::from_ref(&profile),
             &settings,
-            SessionConfig { mixed: 1, controller: 2, secret: "s", selected: "auto", rules_dir: rules },
+            SessionConfig {
+                mixed: 1,
+                controller: 2,
+                secret: "s",
+                selected: "auto",
+                rules_dir: rules,
+            },
         )
         .unwrap();
         let inbound = &value["inbounds"][0];
@@ -404,7 +422,13 @@ mod tests {
         assert!(addresses.iter().any(|a| a == "172.19.0.1/30"));
         assert!(addresses.iter().any(|a| a == "fdfe:dcba:9876::1/126"));
         let excluded = inbound["route_exclude_address"].to_string();
-        for prefix in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"] {
+        for prefix in [
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "fc00::/7",
+            "fe80::/10",
+        ] {
             assert!(excluded.contains(prefix), "{prefix}");
         }
         assert_eq!(value["route"]["auto_detect_interface"], true);
@@ -420,11 +444,20 @@ mod tests {
     #[test]
     fn system_proxy_config_stays_on_loopback_mixed() {
         let profile = fixture();
-        let settings = Settings { capture: Capture::SystemProxy, ..Settings::default() };
+        let settings = Settings {
+            capture: Capture::SystemProxy,
+            ..Settings::default()
+        };
         let value = config(
             std::slice::from_ref(&profile),
             &settings,
-            SessionConfig { mixed: 2080, controller: 9090, secret: "s", selected: "auto", rules_dir: Path::new("rules") },
+            SessionConfig {
+                mixed: 2080,
+                controller: 9090,
+                secret: "s",
+                selected: "auto",
+                rules_dir: Path::new("rules"),
+            },
         )
         .unwrap();
         assert_eq!(value["inbounds"][0]["type"], "mixed");

@@ -8,8 +8,9 @@ import { SettingsPanel } from "./components/Settings";
 import { useUpdateStatus, updateBytes, updateLabel, updatePercent } from "./update-status";
 import { Toasts, toast } from "./components/Toasts";
 
-function applyTheme(theme: AppSettings["theme"] | undefined) {
-  const dark = theme === "dark" || (theme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+function applyTheme(theme: AppSettings["theme"] | undefined, siteTheme: "light" | "dark" | null) {
+  const preference = theme === "light" || theme === "dark" ? theme : siteTheme;
+  const dark = preference ? preference === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 
@@ -20,6 +21,7 @@ export function App() {
   const [panel, setPanel] = useState<Panel>("site");
   const [sitePath, setSitePath] = useState("/");
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [siteTheme, setSiteTheme] = useState<"light" | "dark" | null>(null);
   const [summary, setSummary] = useState<EngineSummary | null>(null);
   const [media, setMedia] = useState<MediaState | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
@@ -46,13 +48,9 @@ export function App() {
       .appSettings()
       .then((s) => {
         setSettings(s);
-        applyTheme(s.theme);
         setSitePath(s.lastPath || "/");
       })
-      .catch(() => applyTheme("system"));
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onScheme = () => setSettings((s) => (applyTheme(s?.theme), s));
-    mq.addEventListener("change", onScheme);
+      .catch(() => {});
     const unl: Promise<() => void>[] = [
       on<string>("mode-changed", (m) => {
         if (m === "site") setPanel("site");
@@ -67,6 +65,7 @@ export function App() {
         setVpnImport((n) => n + 1);
       }),
       on<string>("site-path", (p) => setSitePath(p)),
+      on<"light" | "dark">("site-theme", setSiteTheme),
       on<MediaState>("media-state", setMedia),
       on<string>("open-magnet", (magnet) => {
         setPanel("torrents");
@@ -103,13 +102,20 @@ export function App() {
     window.addEventListener("offline", goOffline);
     return () => {
       active = false;
-      mq.removeEventListener("change", onScheme);
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);
       unl.forEach((p) => void p.then((f) => f()).catch(() => {}));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => applyTheme(settings?.theme, siteTheme);
+    update();
+    scheme.addEventListener("change", update);
+    return () => scheme.removeEventListener("change", update);
+  }, [settings?.theme, siteTheme]);
 
   // light polling of the aggregated torrent summary for the sidebar badge
   useEffect(() => {
@@ -212,7 +218,7 @@ export function App() {
           {panel === "torrents" && <TorrentsPanel incoming={incoming} onIncomingHandled={consumeIncoming} summary={summary} />}
           {panel === "vpn" && <VpnPanel incoming={vpnImport} onIncomingHandled={() => setVpnImport(0)} onStatus={onVpnStatus} onOpenServices={() => goSite("/?place=services&svc=vpn")} />}
           {panel === "downloads" && <DownloadsPanel />}
-          {panel === "settings" && <SettingsPanel updatesRequested={updatesRequested} downloadActive={!!progress && progress.phase !== "failed"} appSettings={settings} onAppSettings={(s) => (setSettings(s), applyTheme(s.theme))} />}
+          {panel === "settings" && <SettingsPanel updatesRequested={updatesRequested} downloadActive={!!progress && progress.phase !== "failed"} appSettings={settings} onAppSettings={setSettings} />}
         </main>
       )}
       {progress && panel !== "site" && (

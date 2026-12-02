@@ -1,15 +1,34 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
-import { Icon } from "./components/Icon";
+import { listen } from "@tauri-apps/api/event";
+import type { MediaState } from "./api";
+import { MaterialIcon } from "./components/MaterialIcon";
 import { updateBytes, updateLabel, useUpdateStatus } from "./update-status";
 import "./tray.css";
 
 function Tray() {
   const { progress, ready } = useUpdateStatus();
+  const [media, setMedia] = useState<MediaState | null>(null);
   const [error, setError] = useState(false);
-  const act = (action: string) => void invoke("tray_action", { action }).catch(() => setError(true));
+  const hasTrack = Boolean(media?.title);
+  const toggle = media?.playing ? "Пауза" : "Воспроизвести";
+
+  function act(action: string) {
+    setError(false);
+    void invoke("tray_action", { action }).catch(() => setError(true));
+  }
+
   useEffect(() => {
+    let disposed = false;
+    let received = false;
+    const listener = listen<MediaState>("media-state", ({ payload }) => {
+      received = true;
+      if (!disposed) setMedia(payload);
+    });
+    void listener.then(() => invoke<MediaState>("media_state")).then((initial) => {
+      if (!disposed && !received) setMedia(initial);
+    }).catch(() => {});
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") void invoke("tray_action", { action: "hide" }).catch(() => {});
     };
@@ -17,6 +36,8 @@ function Tray() {
     window.addEventListener("keydown", escape);
     window.addEventListener("contextmenu", noMenu);
     return () => {
+      disposed = true;
+      void listener.then((unlisten) => unlisten()).catch(() => {});
       window.removeEventListener("keydown", escape);
       window.removeEventListener("contextmenu", noMenu);
     };
@@ -24,24 +45,42 @@ function Tray() {
 
   return (
     <main className="tray" aria-label="Меню VVVion Space">
-      <header><img src="/tray-brand.png" alt="" width="34" height="34" /><strong>VVVion Space</strong></header>
-      <button className="tray-primary" onClick={() => act("open")}><Icon name="home" size={18} />Открыть приложение</button>
+      <header>
+        <img src="/tray-brand.png" alt="" width="32" height="32" />
+        <strong>VVVion Space</strong>
+        <button className="tray-open" title="Открыть приложение" aria-label="Открыть приложение" onClick={() => act("open")}>
+          <MaterialIcon name="open_in_new" size={19} />
+        </button>
+      </header>
+
+      <section className="tray-media" aria-label="Управление музыкой">
+        <div className="track-info" aria-live="polite">
+          <span className="track-icon"><MaterialIcon name="music_note" size={22} /></span>
+          <div>
+            <strong title={media?.title}>{media?.title || "Нет активного трека"}</strong>
+            <small title={media?.artist}>{media?.artist || (hasTrack ? (media?.playing ? "Воспроизводится" : "На паузе") : "Выберите музыку в разделе «Медиа»")}</small>
+          </div>
+        </div>
+        <div className="track-controls">
+          <button disabled={!hasTrack} aria-label="Предыдущий трек" title="Предыдущий трек" onClick={() => act("media-prev")}><MaterialIcon name="skip_previous" size={22} /></button>
+          <button className="tray-play" disabled={!hasTrack} aria-label={toggle} title={toggle} onClick={() => act("media-toggle")}><MaterialIcon name={media?.playing ? "pause" : "play_arrow"} size={24} /></button>
+          <button disabled={!hasTrack} aria-label="Следующий трек" title="Следующий трек" onClick={() => act("media-next")}><MaterialIcon name="skip_next" size={22} /></button>
+        </div>
+      </section>
+
       <div className="tray-section">
-        <button onClick={() => act("vpn")}><Icon name="shield" size={18} />VVVion VPN</button>
-        <button onClick={() => act("torrents")}><Icon name="torrent" size={18} />VVVion Torrents</button>
-        <button onClick={() => act("fullscreen")}><Icon name="fullscreen" size={18} />Во весь экран</button>
-        <button onClick={() => act("updates")}><Icon name="reload" size={18} /><span>
+        <button onClick={() => act("vpn")}><MaterialIcon name="shield_lock" size={19} />Connect</button>
+        <button onClick={() => act("torrents")}><MaterialIcon name="swap_vert" size={19} />Торренты</button>
+        <button onClick={() => act("fullscreen")}><MaterialIcon name="fullscreen" size={19} />Во весь экран</button>
+        <button onClick={() => act("updates")}><MaterialIcon name="system_update_alt" size={19} /><span>
           {progress ? updateLabel(progress) : ready ? `Обновление ${ready.version} готово` : "Обновления"}
           {progress?.phase === "downloading" && <small>{updateBytes(progress.bytesPerSecond)}/с</small>}
         </span></button>
       </div>
-      <div className="tray-media" aria-label="Управление музыкой">
-        <button aria-label="Предыдущий трек" title="Предыдущий трек" onClick={() => act("media-prev")}><Icon name="prev" size={18} /></button>
-        <button aria-label="Пауза или воспроизведение" title="Пауза / воспроизведение" onClick={() => act("media-toggle")}><Icon name="play" size={18} /></button>
-        <button aria-label="Следующий трек" title="Следующий трек" onClick={() => act("media-next")}><Icon name="next" size={18} /></button>
-      </div>
-      {error && <small role="alert">Действие не выполнено</small>}
-      <button className="tray-exit" onClick={() => act("quit")}>Выйти</button>
+      <footer>
+        <small role={error ? "alert" : undefined}>{error ? "Действие не выполнено" : ""}</small>
+        <button className="tray-exit" onClick={() => act("quit")}><MaterialIcon name="logout" size={18} />Выйти</button>
+      </footer>
     </main>
   );
 }

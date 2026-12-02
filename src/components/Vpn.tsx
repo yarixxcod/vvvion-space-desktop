@@ -317,7 +317,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
 
   return <section className="vpn-panel">
     <div className="vpn-heading">
-      <div className="vpn-brand"><span className="vpn-brand-icon"><Icon name="shield" /></span><h1>VVVion VPN</h1></div>
+      <div className="vpn-brand"><span className="vpn-brand-icon"><Icon name="shield" /></span><h1>Connect</h1></div>
       <button className="btn primary" disabled={busy} onClick={() => { setMessage(""); setImporting(true); }}>
         <Icon name="plus" /> Добавить
       </button>

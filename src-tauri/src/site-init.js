@@ -53,7 +53,18 @@
   } catch (e) {}
   try { window.dispatchEvent(new Event("vvvion-desktop-ready")); } catch (e) {}
   document.addEventListener("DOMContentLoaded", function () {
-    document.documentElement.classList.add("vv-desktop");
+    var root = document.documentElement;
+    root.classList.add("vv-desktop");
+    var theme;
+    function reportTheme() {
+      var appearance = root.classList.contains("light") ? "light" : "dark";
+      if (appearance !== theme) {
+        theme = appearance;
+        send({ type: "appearance", theme: appearance });
+      }
+    }
+    new MutationObserver(reportTheme).observe(root, { attributes: true, attributeFilter: ["class"] });
+    reportTheme();
   });
 
   // App shortcuts work even when the site has focus.
@@ -153,11 +164,12 @@
         var h = handlers[action];
         if (typeof h === "function") {
           try { h({ action: action }); } catch (e) {}
+          setTimeout(reportMedia, 0);
         }
       },
     });
     var last = "";
-    setInterval(function () {
+    function reportMedia() {
       var m = ms.metadata;
       var st = { type: "media", playing: ms.playbackState === "playing", title: (m && m.title) || "", artist: (m && m.artist) || "" };
       st.title = String(st.title).slice(0, 200);
@@ -167,6 +179,8 @@
         last = key;
         send(st);
       }
-    }, 2000);
+    }
+    reportMedia();
+    setInterval(reportMedia, 750);
   }
 })();

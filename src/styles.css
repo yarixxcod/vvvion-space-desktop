@@ -4,7 +4,7 @@
   --bg: #14131b;
   --elev: #1e1c28;
   --subtle: #2a2736;
-  --rail: #191722;
+  --rail: #111014;
   --surface-high: #312d40;
   --fg: #f0edf7;
   --muted: #c3bdd0;
@@ -27,7 +27,7 @@
   --bg: #f8f6fe;
   --elev: #fffdfd;
   --subtle: #eeebf7;
-  --rail: #f1edf9;
+  --rail: #ffffff;
   --surface-high: #e6e1f0;
   --fg: #201a2c;
   --muted: #544c63;
@@ -135,7 +135,13 @@ input, textarea, .mono, .path { user-select: text; }
 .nav-item:hover .nav-indicator { background: var(--surface-high); color: var(--fg); }
 .nav-item.active { color: var(--fg); font-weight: 700; }
 .nav-item.active .nav-indicator,
-.nav-item.active:hover .nav-indicator { background: var(--tonal); color: var(--tonal-fg); }
+.nav-item.active:hover .nav-indicator {
+  background: linear-gradient(165deg, color-mix(in oklab, var(--tonal), var(--accent) 14%), var(--tonal));
+  color: var(--tonal-fg);
+  box-shadow: inset 0 1px color-mix(in oklab, var(--accent) 28%, transparent);
+}
+.nav-indicator .material-symbols-rounded { font-size: 21px; font-variation-settings: "FILL" 0; }
+.nav-item.active .material-symbols-rounded { font-variation-settings: "FILL" 1; }
 .nav-item:focus-visible { outline-offset: -1px; }
 .badge {
   position: absolute;

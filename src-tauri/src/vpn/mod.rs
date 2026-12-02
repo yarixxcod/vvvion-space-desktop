@@ -494,7 +494,7 @@ impl Service {
             .is_some_and(|session| !session.alive())
         {
             self.error = Some(match self.disconnect() {
-                Ok(()) => "VPN отключился после завершения ядра",
+                Ok(()) => "Connect отключился после завершения ядра",
                 Err(error) => error.0,
             });
             if self.settings.reconnect {

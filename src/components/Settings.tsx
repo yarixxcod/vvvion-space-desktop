@@ -453,7 +453,7 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                   {[
                     ["Ctrl+1…8", "Разделы сайта"],
                     ["Ctrl+T", "VVVion Torrents"],
-                    ["Ctrl+Shift+V", "VVVion VPN"],
+                    ["Ctrl+Shift+V", "Connect"],
                     ["Ctrl+J", "Загрузки"],
                     ["Ctrl+,", "Настройки"],
                     ["Ctrl+O", "Открыть .torrent"],

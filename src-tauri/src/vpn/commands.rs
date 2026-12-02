@@ -112,7 +112,7 @@ pub async fn vpn_connect(app: AppHandle, webview: Webview, tag: String) -> CmdRe
     let result = vpn.connect(tag).await;
     emit(&app, &vpn.status());
     if result.is_ok() {
-        crate::notify(&app, "VVVion VPN", "VPN подключён");
+        crate::notify(&app, "VVVion VPN", "Connect подключён");
     }
     result.map_err(Into::into)
 }
@@ -162,7 +162,7 @@ pub async fn vpn_close_connection(app: AppHandle, webview: Webview, id: String) 
     let mutex = service(&webview, &state).await?;
     let vpn = mutex.lock().await;
     let id = uuid::Uuid::parse_str(&id).map_err(|_| Failure("Некорректный ID соединения"))?;
-    let session = vpn.session.as_ref().ok_or(Failure("VPN отключён"))?;
+    let session = vpn.session.as_ref().ok_or(Failure("Connect отключён"))?;
     super::check(session.request(Method::DELETE, &format!("connections/{id}"))).await?;
     Ok(())
 }

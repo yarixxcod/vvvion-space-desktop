@@ -65,6 +65,7 @@ pub struct AppState {
     /// "site" while a site section is shown, "native" for torrents/downloads/settings.
     pub mode: Mutex<String>,
     pub media: Mutex<MediaState>,
+    pub site_theme: Mutex<Option<String>>,
     pub quitting: AtomicBool,
     pub tray_hint_shown: AtomicBool,
 }
@@ -185,8 +186,10 @@ pub(crate) fn open_updates(app: &AppHandle) {
 }
 
 fn tray_action(app: &AppHandle, action: &str) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("tray") {
-        let _ = window.hide();
+    if !matches!(action, "media-toggle" | "media-next" | "media-prev") {
+        if let Some(window) = app.get_webview_window("tray") {
+            let _ = window.hide();
+        }
     }
     match action {
         "hide" => {}
@@ -211,9 +214,9 @@ fn tray_action(app: &AppHandle, action: &str) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-const TRAY_WIDTH: f64 = 286.0;
+const TRAY_WIDTH: f64 = 320.0;
 #[cfg(windows)]
-const TRAY_HEIGHT: f64 = 333.0;
+const TRAY_HEIGHT: f64 = 362.0;
 
 #[cfg(windows)]
 fn build_tray_popup(app: &AppHandle) -> tauri::Result<()> {
@@ -276,7 +279,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let play = MenuItem::with_id(app, "media-toggle", "Пауза / воспроизведение", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "media-next", "Следующий трек", true, None::<&str>)?;
     let prev = MenuItem::with_id(app, "media-prev", "Предыдущий трек", true, None::<&str>)?;
-    let vpn_item = MenuItem::with_id(app, "vpn", "VVVion VPN", true, None::<&str>)?;
+    let vpn_item = MenuItem::with_id(app, "vpn", "Connect", true, None::<&str>)?;
     let full = MenuItem::with_id(app, "fullscreen", "Во весь экран (F11)", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -615,6 +618,7 @@ pub fn run() {
                 shell_ready: AtomicBool::new(false),
                 mode: Mutex::new("site".into()),
                 media: Mutex::new(MediaState::default()),
+                site_theme: Mutex::new(None),
                 quitting: AtomicBool::new(false),
                 tray_hint_shown: AtomicBool::new(false),
             });
