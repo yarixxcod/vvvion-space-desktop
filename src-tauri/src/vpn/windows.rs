@@ -318,6 +318,16 @@ fn read_proxy() -> io::Result<ProxySettings> {
     })
 }
 
+pub fn proxy_summary() -> Option<String> {
+    let settings = read_proxy().ok()?;
+    let server = String::from_utf16_lossy(&settings.server);
+    // Other applications can store authenticated proxy URLs. Keep credentials out of diagnostics.
+    let server = if server.contains('@') { "адрес скрыт" } else { server.as_str() };
+    let bypass = String::from_utf16_lossy(&settings.bypass);
+    let status = if settings.flags & PROXY_TYPE_PROXY != 0 { "включён" } else { "выключен" };
+    Some(format!("Прокси WinINet {status}: {server}\nИсключения WinINet: {bypass}"))
+}
+
 fn write_proxy(settings: &ProxySettings) -> io::Result<()> {
     let mut strings = [&settings.server, &settings.bypass, &settings.pac]
         .map(|value| value.iter().copied().chain([0]).collect::<Vec<_>>());

@@ -5,6 +5,8 @@
 //! persistence across restarts and completion events. There is no HTTP API: the
 //! engine is only reachable through Rust calls (Tauri commands in the desktop app).
 
+mod geoip;
+mod peers;
 pub mod model;
 pub mod motw;
 pub mod network;
@@ -58,6 +60,8 @@ pub struct Engine {
     state: Mutex<PersistState>,
     previews: Mutex<HashMap<String, PreviewData>>,
     events: mpsc::UnboundedSender<EngineEvent>,
+    geo: Mutex<geoip::GeoIp>,
+    peer_samples: Mutex<peers::PeerSamples>,
     preview_seq: AtomicU64,
     applied_limits: Mutex<(u32, u32)>,
 }
@@ -176,6 +180,8 @@ impl Engine {
         let engine = Arc::new(Engine {
             inner: Mutex::new(session),
             policy: Mutex::new(policy),
+            geo: Mutex::new(geoip::GeoIp::open(&data_dir.join("geoip-country.csv"))),
+            peer_samples: Mutex::default(),
             data_dir,
             state: Mutex::new(state),
             previews: Mutex::new(HashMap::new()),
@@ -524,6 +530,7 @@ impl Engine {
             (self.active_download_count_locked(&st) >= st.settings.max_active_downloads as usize && st.settings.max_active_downloads > 0, st.settings.clone())
         };
         let held = matches!(*self.policy.lock(), NetPolicy::Hold);
+        self.geo.lock().order(&mut peers, &settings.preferred_countries, &settings.undesired_countries);
         let paused = req.start_paused || queue_full || held;
         let opts = AddTorrentOptions {
             paused,
@@ -657,7 +664,8 @@ impl Engine {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        Ok(TorrentDetails { torrent: view, files, trackers_hint: meta.trackers.iter().take(10).cloned().collect() })
+        let peer_list = self.peer_samples.lock().snapshot(&h, &mut self.geo.lock());
+        Ok(TorrentDetails { torrent: view, files, peer_list, trackers_hint: meta.trackers.iter().take(10).cloned().collect() })
     }
 
     pub fn history(&self) -> Vec<HistoryEntry> {

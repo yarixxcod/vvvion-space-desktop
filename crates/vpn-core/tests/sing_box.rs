@@ -50,7 +50,7 @@ fn validates_real_kernel_config() {
     vless://00000000-0000-0000-0000-000000000002@example.org:443?security=tls&type=ws&path=%2Fexample&host=example.org\n\
     vless://00000000-0000-0000-0000-000000000003@example.org:443?security=tls&type=grpc&serviceName=example\n\
     vless://00000000-0000-0000-0000-000000000004@example.org:443?security=tls&type=httpupgrade&path=%2Fexample&host=example.org\n\
-    hy2://example:demo@example.org:443,20000-30000?obfs=salamander&obfs-password=example-password&sni=example.org";
+    hy2://example:demo@example.org:443,20000-30000?obfs=salamander&obfs-password=example-password&sni=example.org&pinSHA256=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     let mut profile = parse(links).unwrap();
     assert_eq!(profile.nodes.len(), 5);
     profile.id = "fixture".into();

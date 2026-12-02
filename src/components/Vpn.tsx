@@ -499,6 +499,8 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
               setDiagnosis("");
               const result = await api.vpnDiagnostics(activeTag === "auto" || !available.includes(activeTag) ? available[0] : activeTag);
               const lines = [
+                ...(result.wininet ? [result.wininet] : []),
+                "Маршрут ядра для vvvion.space: напрямую",
                 `TCP: ${result.tcp === null ? "UDP-узел" : result.tcp ? "доступен" : "нет ответа"}`,
                 `Запрос через узел: ${result.latency === null ? "нет ответа" : `${result.latency} мс`}`,
                 `DoH через узел: ${result.dns ? "ответ получен" : "нет ответа"}`,

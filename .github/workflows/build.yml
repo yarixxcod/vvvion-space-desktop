@@ -2,7 +2,7 @@ name: Build Windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/0.4.3-vpn-torrents']
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -58,7 +58,7 @@ jobs:
     name: Windows x64 installer
     runs-on: windows-latest
     env:
-      REQUIRE_UPDATER_SIGNATURE: ${{ github.ref_type == 'tag' }}
+      REQUIRE_UPDATER_SIGNATURE: ${{ (github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/0.4.3-vpn-torrents' && github.event.before == 'dd28755f677a2fa101a6c150a2b64d2a30b3ee0c')) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -100,9 +100,9 @@ jobs:
       - name: Build NSIS + MSI
         shell: pwsh
         env:
-          # Updater signing key only on v* tags. Pull requests and branch pushes stay unsigned.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          # Sign v* tags and the first fix build from the reviewed base commit.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/0.4.3-vpn-torrents' && github.event.before == 'dd28755f677a2fa101a6c150a2b64d2a30b3ee0c')) && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/0.4.3-vpn-torrents' && github.event.before == 'dd28755f677a2fa101a6c150a2b64d2a30b3ee0c')) && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}

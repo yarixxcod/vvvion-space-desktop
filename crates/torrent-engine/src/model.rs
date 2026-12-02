@@ -60,7 +60,19 @@ pub struct FileView {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PeerView {
+    pub ip: std::net::IpAddr,
+    pub port: u16,
+    pub client: Option<String>,
+    pub country: Option<String>,
+    pub download_bps: Option<u64>,
+    pub upload_bps: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TorrentDetails {
+    pub peer_list: Vec<PeerView>,
     #[serde(flatten)]
     pub torrent: TorrentView,
     pub files: Vec<FileView>,

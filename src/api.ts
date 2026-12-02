@@ -39,6 +39,7 @@ export interface FileView {
 }
 
 export interface TorrentDetails extends TorrentView {
+  peerList: { ip: string; port: number; client: string | null; country: string | null; downloadBps: number | null; uploadBps: number | null }[];
   files: FileView[];
   trackersHint: string[];
 }
@@ -97,6 +98,8 @@ export interface TorrentSettings {
   enableUpnp: boolean;
   listenPort: number;
   peerLimit: number;
+  preferredCountries: string[];
+  undesiredCountries: string[];
   notifyOnComplete: boolean;
   viaVpn: boolean;
 }
@@ -213,7 +216,7 @@ export const api = {
   vpnDisconnect: () => invoke<VpnStatus>("vpn_disconnect"),
   vpnSelect: (tag: string) => invoke<VpnStatus>("vpn_select", { tag }),
   vpnSnapshot: (connections: boolean) => invoke<VpnSnapshot>("vpn_snapshot", { connections }),
-  vpnDiagnostics: (tag: string) => invoke<{ tcp: boolean | null; latency: number | null; dns: boolean; received: number }>("vpn_diagnostics", { tag }),
+  vpnDiagnostics: (tag: string) => invoke<{ tcp: boolean | null; latency: number | null; dns: boolean; received: number; wininet: string | null }>("vpn_diagnostics", { tag }),
   vpnCheckLatency: (tags: string[]) => invoke<Record<string, number | null>>("vpn_check_latency", { tags }),
   vpnCloseConnection: (id: string) => invoke<void>("vpn_close_connection", { id }),
   shellReady: () => invoke<void>("shell_ready"),

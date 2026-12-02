@@ -4,6 +4,8 @@ import { bytes, date, eta, speed, STATUS_LABEL } from "../format";
 import { Icon } from "./Icon";
 import { toast } from "./Toasts";
 
+const regions = new Intl.DisplayNames(["ru"], { type: "region" });
+
 export function DetailsDrawer({ id, onClose }: { id: number; onClose: () => void }) {
   const [d, setD] = useState<TorrentDetails | null>(null);
   const [sel, setSel] = useState<Set<number> | null>(null);
@@ -27,6 +29,7 @@ export function DetailsDrawer({ id, onClose }: { id: number; onClose: () => void
   }, [load]);
 
   if (!d || !sel || !high) return null;
+  const showCountries = d.peerList.some(p => p.country);
   const changed =
     d.files.some((f) => f.selected !== sel.has(f.index)) || d.files.some((f) => f.highPriority !== high.has(f.index));
 
@@ -85,6 +88,16 @@ export function DetailsDrawer({ id, onClose }: { id: number; onClose: () => void
             </>
           )}
         </dl>
+        <h3>Подключённые пиры ({d.peerList.length})</h3>
+        {d.peerList.length ? <div style={{ overflowX: "auto" }}><table>
+          <thead><tr><th>IP и порт</th><th>Клиент</th>{showCountries && <th>Страна</th>}<th>Приём</th><th>Отдача</th></tr></thead>
+          <tbody>{d.peerList.map(p => <tr key={p.ip + "/" + p.port}>
+            <td className="mono">{p.ip.includes(":") ? "[" + p.ip + "]" : p.ip}:{p.port}</td>
+            <td>{p.client || "—"}</td>
+            {showCountries && <td>{p.country && (p.country + " · " + regions.of(p.country))}</td>}
+            <td>{p.downloadBps === null ? "—" : speed(p.downloadBps)}</td><td>{p.uploadBps === null ? "—" : speed(p.uploadBps)}</td>
+          </tr>)}</tbody>
+        </table></div> : <p className="muted small">Активных соединений пока нет.</p>}
         <h3>Файлы ({d.files.length})</h3>
         <p className="muted small">Снимите галочку, чтобы не скачивать файл. Звёздочка — скачать раньше остальных.</p>
         <div className="files">

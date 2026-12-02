@@ -1,4 +1,5 @@
 use super::{label, Node};
+use base64::{engine::general_purpose as b64, Engine};
 use percent_encoding::percent_decode_str;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -11,6 +12,23 @@ fn decode(value: &str) -> Option<String> {
         .decode_utf8()
         .ok()
         .map(|s| s.into_owned())
+}
+
+fn normalize_pin(raw: &str) -> Option<String> {
+    let compact: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let hex = compact.replace(':', "");
+    let bytes = if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        (0..64)
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+            .collect::<Option<Vec<_>>>()?
+    } else {
+        b64::STANDARD
+            .decode(&compact)
+            .or_else(|_| b64::STANDARD_NO_PAD.decode(&compact))
+            .ok()?
+    };
+    (bytes.len() == 32).then(|| b64::STANDARD.encode(bytes))
 }
 
 fn make_node(
@@ -144,14 +162,21 @@ fn make_node(
         let insecure = matches!(get("insecure"), "1" | "true");
         if hy {
             tls["alpn"] = json!(["h3"]);
-            if !get("pinSHA256").is_empty() {
-                return unsupported(
-                    node,
-                    "Эта версия ядра не поддерживает пиннинг сертификата Hysteria2",
-                );
+            if let Some(raw) = fields.get("pinSHA256") {
+                let Some(pins) = raw
+                    .split(',')
+                    .map(normalize_pin)
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return unsupported(
+                        node,
+                        "Неверный SHA-256: ожидается 32 байта в hex или base64",
+                    );
+                };
+                tls["certificate_public_key_sha256"] = json!(pins);
             }
         }
-        if insecure {
+        if insecure && tls.get("certificate_public_key_sha256").is_none() {
             tls["insecure"] = json!(true);
             node.warning = Some("Проверка сертификата отключена в профиле".into());
         }
@@ -203,6 +228,16 @@ pub fn parse_link(line: &str) -> Option<Node> {
         .query_pairs()
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
+    // Form decoding changes literal '+' to space. SPKI pins use standard base64.
+    if let Some(query) = url.query() {
+        for field in query.split('&') {
+            if let Some((key, value)) = field.split_once('=') {
+                if decode(key)?.as_str() == "pinSHA256" {
+                    fields.insert("pinSHA256".into(), decode(value)?);
+                }
+            }
+        }
+    }
     if let Some(ports) = hopping {
         fields.insert("mport".into(), ports.into());
     }
@@ -335,7 +370,22 @@ pub fn from_object(entry: &Value) -> Option<Node> {
             &[mbps.split_whitespace().next().unwrap_or_default().into()],
         );
     }
-    set("pinSHA256", &[get("pinSHA256").into()]);
+    if let Some(value) = tls
+        .and_then(|m| m.get("certificate_public_key_sha256"))
+        .or_else(|| entry.get("pinSHA256"))
+        .or_else(|| tls.and_then(|m| m.get("pinSHA256")))
+    {
+        let pins = match value {
+            Value::String(pin) => pin.clone(),
+            Value::Array(items) => items
+                .iter()
+                .map(|v| v.as_str().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join(","),
+            _ => String::new(),
+        };
+        fields.insert("pinSHA256".into(), pins);
+    }
     if fields.contains_key("pbk") {
         fields.insert("security".into(), "reality".into());
     } else if entry.get("tls").and_then(Value::as_bool) == Some(true)
@@ -392,6 +442,46 @@ mod tests {
             .outbound
             .is_none());
         assert!(parse_link("vless://broken").is_none());
+    }
+
+    #[test]
+    fn hy2_pin_imports_match_and_fail_closed() {
+        let encoded = b64::STANDARD.encode([251; 32]);
+        let hex = ["fb"; 32].join(":");
+        let base = "hy2://secret@example.org";
+        let expected = parse_link(&format!("{base}?pinSHA256={hex}"))
+            .unwrap()
+            .outbound
+            .unwrap();
+        assert_eq!(
+            expected["tls"]["certificate_public_key_sha256"],
+            json!([encoded])
+        );
+        assert!(expected["tls"].get("insecure").is_none());
+        assert_eq!(
+            parse_link(&format!("{base}?pinSHA256={encoded}&insecure=1"))
+                .unwrap()
+                .outbound
+                .as_ref(),
+            Some(&expected)
+        );
+        assert_eq!(
+            from_object(&expected).unwrap().outbound.as_ref(),
+            Some(&expected)
+        );
+        assert!(parse_link(&format!("{base}?pinSHA256=bad&insecure=1"))
+            .unwrap()
+            .outbound
+            .is_none());
+        let plain = parse_link(base).unwrap().outbound.unwrap();
+        assert!(plain["tls"].get("certificate_public_key_sha256").is_none());
+        assert_eq!(
+            parse_link(&format!("{base}?insecure=1"))
+                .unwrap()
+                .outbound
+                .unwrap()["tls"]["insecure"],
+            true
+        );
     }
 
     #[test]

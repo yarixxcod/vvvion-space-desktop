@@ -64,6 +64,8 @@ pub struct TorrentSettings {
     pub listen_port: u16,
     /// Max peer connections per torrent.
     pub peer_limit: u32,
+    pub preferred_countries: Vec<String>,
+    pub undesired_countries: Vec<String>,
     /// Show a Windows notification when a download finishes.
     pub notify_on_complete: bool,
     /// Send outgoing torrent traffic through the local VPN SOCKS inbound.
@@ -85,7 +87,9 @@ impl Default for TorrentSettings {
             enable_utp: true,
             enable_upnp: false,
             listen_port: 0,
-            peer_limit: 80,
+            peer_limit: 128,
+            preferred_countries: Vec::new(),
+            undesired_countries: Vec::new(),
             notify_on_complete: true,
             via_vpn: false,
         }
@@ -97,6 +101,15 @@ impl TorrentSettings {
     pub fn normalized(mut self) -> Self {
         self.max_active_downloads = self.max_active_downloads.min(50);
         self.peer_limit = self.peer_limit.clamp(5, 500);
+        for countries in [&mut self.preferred_countries, &mut self.undesired_countries] {
+            countries.retain_mut(|code| {
+                code.make_ascii_uppercase();
+                code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase())
+            });
+            countries.sort_unstable();
+            countries.dedup();
+        }
+        self.undesired_countries.retain(|c| !self.preferred_countries.contains(c));
         self.schedule.start_hour %= 24;
         self.schedule.end_hour %= 24;
         if !self.seed_ratio_limit.is_finite() || self.seed_ratio_limit < 0.0 {
@@ -121,6 +134,7 @@ impl TorrentSettings {
             || self.enable_utp != other.enable_utp
             || self.enable_upnp != other.enable_upnp
             || self.listen_port != other.listen_port
+            || self.peer_limit != other.peer_limit
     }
 }
 

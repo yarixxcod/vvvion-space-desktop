@@ -16,6 +16,7 @@ mod platform {
         Ok(())
     }
     pub fn stop_bundled_core() {}
+    pub fn proxy_summary() -> Option<String> { None }
     pub fn apply_proxy(_: &Path, _: u16) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
@@ -720,7 +721,7 @@ impl Service {
                 bytes += chunk.len();
             }
         }
-        Ok(json!({"tcp":tcp,"latency":latency,"dns":dns,"received":bytes.min(102_400)}))
+        Ok(json!({"tcp":tcp,"latency":latency,"dns":dns,"received":bytes.min(102_400),"wininet":platform::proxy_summary()}))
     }
 
     async fn snapshot(&mut self, connections: bool) -> Result<Value> {

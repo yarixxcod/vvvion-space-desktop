@@ -423,6 +423,19 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                 <ToggleItem icon="network" label="uTP" hint="Протокол поверх UDP в дополнение к TCP" checked={tor.enableUtp} onChange={(v) => saveTor({ enableUtp: v })} />
                 <ToggleItem icon="network" label="UPnP" hint="Попросить роутер открыть порт" checked={tor.enableUpnp} onChange={(v) => saveTor({ enableUpnp: v })} />
                 <NumItem icon="plug" label="Входящий порт" hint="0 — случайный" value={tor.listenPort} min={0} max={65535} onChange={(v) => saveTor({ listenPort: v })} />
+                {(["preferredCountries", "undesiredCountries"] as const).map(key => (
+                  <label key={key} className="m3-item">{key === "preferredCountries" ? "Предпочитаемые страны" : "Нежелательные страны"}
+                    <input key={tor[key].join(",")} defaultValue={tor[key].join(", ")} placeholder="RU, DE, US"
+                      onBlur={e => {
+                        const codes = [...new Set(e.target.value.toUpperCase().split(/[ ,]+/).filter(Boolean))];
+                        if (codes.some(code => !/^[A-Z]{2}$/.test(code))) {
+                          toast("Укажите двухбуквенные коды стран через запятую");
+                          e.target.value = tor[key].join(", ");
+                        } else if (codes.join() !== tor[key].join()) saveTor({ [key]: codes });
+                      }} />
+                  </label>
+                ))}
+                <p className="muted small">При наличии локальной базы GeoIP меняется порядок первых подключений. Все пиры остаются доступны.</p>
                 <NumItem icon="services" label="Соединений на торрент" value={tor.peerLimit} min={5} max={500} onChange={(v) => saveTor({ peerLimit: v })} />
               </Group>
               {restartBanner}
