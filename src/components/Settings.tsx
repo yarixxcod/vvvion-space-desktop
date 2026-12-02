@@ -244,7 +244,7 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                     value={app.theme}
                     onChange={(v) => saveApp({ theme: v })}
                     options={[
-                      { value: "system", label: "Как в Windows" },
+                      { value: "system", label: "Как на сайте" },
                       { value: "light", label: "Светлая" },
                       { value: "dark", label: "Тёмная" },
                     ]}

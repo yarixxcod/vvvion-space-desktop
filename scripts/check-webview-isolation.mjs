@@ -13,7 +13,16 @@ assert.match(app.slice(app.indexOf("fn local_webview")), /freeze\(Object\.protot
 assert.match(app.slice(app.indexOf("fn build_tray_popup"), app.indexOf("fn show_tray_popup")), /freeze\(Object\.prototype\)/);
 
 // The site is allowed to override a prototype method on its own instances.
-const siteBehavior = '"use strict"; class SiteModel {} const model = new SiteModel(); model.valueOf = () => 42; model.valueOf()';
+const siteBehavior = `(() => {
+  "use strict";
+  class SiteModel {}
+  const model = new SiteModel();
+  model.valueOf = () => 42;
+  return model.valueOf();
+})()`;
 assert.equal(runInNewContext(siteBehavior), 42);
-assert.throws(() => runInNewContext('Object.freeze(Object.prototype); ' + siteBehavior.replace('"use strict"; ', '' ).replace('model.valueOf = () => 42;', '(() => { "use strict"; model.valueOf = () => 42; })();')), /read only property 'valueOf'/);
+assert.throws(
+  () => runInNewContext(`Object.freeze(Object.prototype); ${siteBehavior}`),
+  /read only property 'valueOf'/,
+);
 console.log("WebView isolation checks passed");

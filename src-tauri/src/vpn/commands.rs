@@ -112,7 +112,7 @@ pub async fn vpn_connect(app: AppHandle, webview: Webview, tag: String) -> CmdRe
     let result = vpn.connect(tag).await;
     emit(&app, &vpn.status());
     if result.is_ok() {
-        crate::notify(&app, "VVVion VPN", "Connect подключён");
+        crate::notify(&app, "Connect", "Connect подключён");
     }
     result.map_err(Into::into)
 }
@@ -264,7 +264,7 @@ pub fn watch(app: &AppHandle) {
             vpn.check_alive();
             if before && vpn.session.is_none() {
                 emit(&app, &vpn.status());
-                crate::notify(&app, "VVVion VPN", "Соединение прервано");
+                crate::notify(&app, "Connect", "Соединение прервано");
             }
             if vpn.retry_connection().await {
                 emit(&app, &vpn.status());
