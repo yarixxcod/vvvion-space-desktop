@@ -913,15 +913,15 @@ impl Engine {
                 }
                 if !meta.notified {
                     meta.notified = true;
+                    // The history first: whoever hears the event may close the app at once.
+                    for e in self.state.lock().history.iter_mut().filter(|e| e.info_hash == *key && e.removed_at.is_none()) {
+                        e.completed_at = meta.completed_at;
+                    }
                     let _ = self.events.send(EngineEvent::Completed {
                         info_hash: key.clone(),
                         name: h.name().unwrap_or_else(|| meta.name.clone()),
                         folder: h.output_folder().to_path_buf(),
                     });
-                    let mut st = self.state.lock();
-                    for e in st.history.iter_mut().filter(|e| e.info_hash == *key && e.removed_at.is_none()) {
-                        e.completed_at = meta.completed_at;
-                    }
                 }
                 if live && !meta.force_seed {
                     let ratio = ratio_of(stats);
