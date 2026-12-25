@@ -632,6 +632,7 @@ pub fn run() {
             vpn::commands::vpn_refresh,
             vpn::commands::vpn_remove,
             vpn::commands::vpn_rename,
+            vpn::commands::vpn_usage_reset,
             vpn::commands::vpn_connect,
             vpn::commands::vpn_disconnect,
             vpn::commands::vpn_select,

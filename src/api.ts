@@ -200,7 +200,11 @@ export interface VpnStatus {
   phase: "off" | "connecting" | "elevating" | "up" | "reconnecting" | "error" | "denied" | "unavailable";
 }
 
+/** Counted by the app on this computer, in bytes. */
+export interface VpnUsage { since: number; upload: number; download: number; recent: number }
+
 export interface VpnSnapshot {
+  usage: Record<string, VpnUsage>;
   status: VpnStatus;
   traffic: { upload: number; download: number; up: number; down: number };
   connections: { id: string; host: string; chains: string[]; rule: string; upload: number; download: number; start: string }[];
@@ -218,6 +222,7 @@ export const api = {
   vpnRefresh: (id: string) => invoke<VpnProfile[]>("vpn_refresh", { id }),
   vpnRemove: (id: string) => invoke<VpnProfile[]>("vpn_remove", { id }),
   vpnRename: (id: string, name: string) => invoke<VpnProfile[]>("vpn_rename", { id, name }),
+  vpnUsageReset: (id: string) => invoke<void>("vpn_usage_reset", { id }),
   vpnConnect: (tag: string) => invoke<VpnStatus>("vpn_connect", { tag }),
   vpnDisconnect: () => invoke<VpnStatus>("vpn_disconnect"),
   vpnSelect: (tag: string) => invoke<VpnStatus>("vpn_select", { tag }),

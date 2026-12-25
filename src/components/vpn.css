@@ -90,3 +90,7 @@
 .vpn-panel .vpn-ping[data-ping="bad"]:not(:disabled) { color: var(--danger); }
 .vpn-panel .vpn-ping[data-ping="good"]:not(:disabled) { color: var(--ok); }
 .vpn-connect { background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--tonal) 65%, var(--elev)), var(--elev) 72%); }
+
+.vpn-quota-local { align-items: center; }
+.vpn-reset { flex: none; min-height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 99px; background: none; color: var(--fg); cursor: pointer; }
+.vpn-reset:hover { background: var(--surface-high); }

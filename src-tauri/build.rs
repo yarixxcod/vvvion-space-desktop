@@ -12,6 +12,7 @@ fn main() {
         "vpn_refresh",
         "vpn_remove",
         "vpn_rename",
+        "vpn_usage_reset",
         "vpn_connect",
         "vpn_disconnect",
         "vpn_select",

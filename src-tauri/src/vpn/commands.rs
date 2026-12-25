@@ -93,6 +93,17 @@ pub async fn vpn_remove(app: AppHandle, webview: Webview, id: String) -> CmdResu
     vpn.remove(&id).map_err(Into::into)
 }
 
+/// Starts the local traffic counter of one config from zero.
+#[tauri::command]
+pub async fn vpn_usage_reset(app: AppHandle, webview: Webview, id: String) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    let mut vpn = service(&webview, &state).await?.lock().await;
+    // What has passed until now belongs to the old count.
+    vpn.meter().await;
+    vpn.usage.forget(&id);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn vpn_rename(
     app: AppHandle,
@@ -121,6 +132,7 @@ pub async fn vpn_connect(app: AppHandle, webview: Webview, tag: String) -> CmdRe
 pub async fn vpn_disconnect(app: AppHandle, webview: Webview) -> CmdResult<Status> {
     let state = app.state::<AppState>();
     let mut vpn = service(&webview, &state).await?.lock().await;
+    vpn.meter().await;
     vpn.disconnect()?;
     let status = vpn.status();
     emit(&app, &status);
@@ -198,6 +210,7 @@ pub async fn vpn_save_settings(
         return Err(Failure("Отключите VPN для изменения настроек").into());
     }
     if switch {
+        vpn.meter().await;
         vpn.disconnect()?;
         emit(&app, &vpn.status());
     }
@@ -260,6 +273,9 @@ pub fn watch(app: &AppHandle) {
                 last_account_check = std::time::Instant::now();
                 let _ = super::account::request(&app);
             }
+            if vpn.session.is_some() && vpn.usage.due() {
+                vpn.meter().await;
+            }
             let before = vpn.session.is_some();
             vpn.check_alive();
             if before && vpn.session.is_none() {
@@ -288,6 +304,8 @@ pub fn watch(app: &AppHandle) {
 pub async fn shutdown(app: &AppHandle) {
     let state = app.state::<AppState>();
     if let Some(mutex) = state.vpn.get() {
-        let _ = mutex.lock().await.disconnect();
+        let mut vpn = mutex.lock().await;
+        vpn.meter().await;
+        let _ = vpn.disconnect();
     }
 }

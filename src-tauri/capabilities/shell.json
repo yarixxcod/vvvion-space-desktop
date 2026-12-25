@@ -18,6 +18,7 @@
     "allow-vpn-refresh",
     "allow-vpn-remove",
     "allow-vpn-rename",
+    "allow-vpn-usage-reset",
     "allow-vpn-connect",
     "allow-vpn-disconnect",
     "allow-vpn-select",

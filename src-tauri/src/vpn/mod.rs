@@ -7,6 +7,7 @@ mod proxy;
 mod platform;
 mod runtime;
 mod tun;
+mod usage;
 #[cfg(not(windows))]
 mod platform {
     use serde::{Deserialize, Serialize};
@@ -85,6 +86,7 @@ pub struct Service {
     retry: Option<(Instant, u32)>,
     last_refresh_scan: Instant,
     notices: std::collections::HashSet<String>,
+    usage: usage::Meter,
 }
 
 pub fn recover(data_dir: &Path) -> Result<()> {
@@ -118,8 +120,10 @@ impl Service {
         let settings = platform::read_secure(&path.join("settings.bin"))
             .map_err(|_| Failure("Не удалось прочитать настройки VPN"))?
             .unwrap_or_default();
+        let usage = usage::Meter::open(path.join("usage.json"));
         Ok(Self {
             path,
+            usage,
             profiles,
             account: None,
             account_state: account::SyncState::default(),
@@ -427,6 +431,7 @@ impl Service {
         let mut profiles = self.profiles.clone();
         profiles.retain(|p| p.id != id);
         self.commit(profiles)?;
+        self.usage.forget(id);
         Ok(self.list())
     }
 
@@ -466,6 +471,7 @@ impl Service {
             Ok(session) => {
                 self.session_tags = self.node_tags();
                 self.phase = "up";
+                self.usage.begin();
                 self.session = Some(session);
                 self.session_account = self
                     .account
@@ -542,6 +548,14 @@ impl Service {
         }
     }
 
+    /// Counts the traffic of the configs. The open Connect screen does it more often by itself.
+    async fn meter(&mut self) {
+        let Some(session) = &self.session else { return };
+        if let Ok(values) = data(session.request(Method::GET, "connections").timeout(Duration::from_secs(2))).await {
+            self.usage.observe(&values, unix_time());
+        }
+    }
+
     pub(crate) fn account_view(&self) -> account::AccountView {
         account::AccountView {
             state: self.account_state,
@@ -550,6 +564,7 @@ impl Service {
     }
 
     pub fn disconnect(&mut self) -> Result<()> {
+        self.usage.save();
         self.retry = None;
         self.session_account = false;
         self.session_tags.clear();
@@ -728,7 +743,7 @@ impl Service {
         self.check_alive();
         let Some(session) = &mut self.session else {
             return Ok(
-                json!({"status":self.status(),"traffic":runtime::Traffic::default(),"connections":[]}),
+                json!({"status":self.status(),"traffic":runtime::Traffic::default(),"connections":[],"usage":self.usage.view(unix_time())}),
             );
         };
         if let Ok(proxy) = data(session.request(
@@ -748,6 +763,7 @@ impl Service {
         }
         let values = data(session.request(Method::GET, "connections")).await?;
         let traffic = session.traffic(&values);
+        self.usage.observe(&values, unix_time());
         let list = if connections {
             values["connections"].as_array().into_iter().flatten().take(250).map(|c| {
             json!({"id":c["id"],"host":label(c["metadata"]["host"].as_str().filter(|s| !s.is_empty())
@@ -757,7 +773,7 @@ impl Service {
         } else {
             Vec::new()
         };
-        Ok(json!({"status":self.status(),"traffic":traffic,"connections":list}))
+        Ok(json!({"status":self.status(),"traffic":traffic,"connections":list,"usage":self.usage.view(unix_time())}))
     }
 }
 

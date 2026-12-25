@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { api, on, type VpnAccountState, type VpnAccountStatus, type VpnProfile, type VpnSettings, type VpnSnapshot, type VpnStatus } from "../api";
+import { api, on, type VpnAccountState, type VpnAccountStatus, type VpnProfile, type VpnSettings, type VpnSnapshot, type VpnStatus, type VpnUsage } from "../api";
 import { bytes, speed } from "../format";
 import { Icon } from "./Icon";
 import { Group, Item, NumItem, Segmented, ToggleItem } from "./Settings";
@@ -90,19 +90,38 @@ function quotaHeadline(total: number | null, used: number | null, remaining: num
   return "Остаток трафика неизвестен";
 }
 
-function Quota({ profile }: { profile: VpnProfile }) {
+/** Numbers come from the server when it sends them; otherwise the app counts by itself. */
+function Quota({ profile, usage, onReset }: { profile: VpnProfile; usage?: VpnUsage; onReset?: (id: string) => void }) {
   const { total, upload, download, expire } = profile.quota;
-  if (profile.id !== accountId && !profile.subscription && !total && !expire) return null;
-  const used = upload !== null && download !== null ? upload + download : null;
-  const remaining = used !== null && total !== null && total > 0 ? Math.max(0, total - used) : null;
+  const reported = upload !== null && download !== null ? upload + download : null;
+  const counted = usage ? usage.upload + usage.download : 0;
+  // Some panels always answer "0 used": then what this computer has counted is closer to the truth.
+  const local = profile.id !== accountId && (reported === null || (reported === 0 && counted > 0));
+  if (local) {
+    return <div className="vpn-quota">
+      <div className="vpn-quota-title">
+        <strong>{counted ? `${bytes(usage!.recent)} за 30 дней` : "Трафика ещё не было"}</strong>
+        <span>{[total ? `Лимит ${bytes(total)}` : "", expire ? `до ${new Date(expire * 1000).toLocaleDateString("ru")}` : ""].filter(Boolean).join(" · ")}</span>
+      </div>
+      {counted > 0 && <div className="vpn-quota-details">
+        <span>Всего {bytes(counted)} с {new Date(usage!.since * 1000).toLocaleDateString("ru")}</span>
+        <span>↓ {bytes(usage!.download)} · ↑ {bytes(usage!.upload)}</span>
+      </div>}
+      <div className="vpn-quota-details vpn-quota-local">
+        <span>Сервер не сообщает расход, считает приложение на этом компьютере</span>
+        {counted > 0 && onReset && <button className="vpn-reset" onClick={() => onReset(profile.id)}>Начать с нуля</button>}
+      </div>
+    </div>;
+  }
+  const remaining = reported !== null && total !== null && total > 0 ? Math.max(0, total - reported) : null;
   return <div className="vpn-quota">
     <div className="vpn-quota-title">
-      <strong>{quotaHeadline(total, used, remaining)}</strong>
+      <strong>{quotaHeadline(total, reported, remaining)}</strong>
       <span>{expire ? `До ${new Date(expire * 1000).toLocaleDateString("ru")}` : "Срок не указан"}</span>
     </div>
-    {total != null && total > 0 && used !== null && <progress aria-label="Расход квоты" value={Math.min(used, total)} max={total} />}
+    {total != null && total > 0 && reported !== null && <progress aria-label="Расход квоты" value={Math.min(reported, total)} max={total} />}
     <div className="vpn-quota-details">
-      <span>{used !== null ? `Использовано ${bytes(used)}` : "Сервер не передал расход"}</span>
+      <span>{reported !== null ? `Использовано ${bytes(reported)}` : "Сервер не передал расход"}</span>
       {total !== null && total > 0 && <span>Лимит {bytes(total)}</span>}
     </div>
   </div>;
@@ -281,6 +300,13 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
     tabButtons.current[destination]?.focus();
   }
 
+  function resetUsage(id: string) {
+    void run(async () => {
+      await api.vpnUsageReset(id);
+      setSnapshot((old) => old && { ...old, usage: Object.fromEntries(Object.entries(old.usage).filter(([key]) => key !== id)) });
+    });
+  }
+
   function checkTags(tags: string[]) {
     void run(async () => {
       for (let offset = 0; offset < tags.length; offset += 8) {
@@ -380,8 +406,8 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
           <button className="btn" type="submit" disabled={busy || !manualUrl.trim()}>Открыть ссылку</button>
         </form>}
       </section>}
-      {tab === 0 && activeProfile?.subscription && activeProfile.id !== accountId && <section className="vpn-card vpn-plan">
-        <h2>{activeProfile.name}</h2><Quota profile={activeProfile} />
+      {tab === 0 && activeProfile && activeProfile.id !== accountId && <section className="vpn-card vpn-plan">
+        <h2>{activeProfile.name}</h2><Quota profile={activeProfile} usage={snapshot?.usage[activeProfile.id]} onReset={resetUsage} />
       </section>}
       {tab === 1 && <div className="vpn-servers">
         <div className="vpn-actions">
@@ -402,7 +428,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
               <button className="btn" disabled={busy || status.connected} onClick={() => { setMessage(""); setRemoving(profile); }}>Удалить</button>
             </div>}
           </div>
-          <Quota profile={profile} />
+          <Quota profile={profile} usage={snapshot?.usage[profile.id]} onReset={resetUsage} />
           {!profile.nodes.length && <p>В подписке сейчас нет серверов. Проверьте срок действия и квоту.</p>}
           {profile.nodes.map((node, index) => {
             const id = tag(profile.id, index);
