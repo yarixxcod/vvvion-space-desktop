@@ -34,7 +34,9 @@ GET https://vvvion.space/api/app/desktop/update/{target}/{arch}/{current_version
      пример: /api/app/desktop/update/windows/x86_64/0.1.0
 ```
 
-* `target` — `windows`; `arch` — `x86_64` (другие значения → `204`).
+* `target` — `windows` или `linux`; `arch` — `x86_64` (другие значения → `204`).
+* `?bundle=` — чем поставлена программа: `nsis`, `msi`, `deb`, `rpm`. На Linux сайт отдаёт пакет того же вида;
+  установку запускает человек кнопкой, система спрашивает пароль.
 * `current_version` — semver установленной версии (`0.1.0`).
 
 Ответы:

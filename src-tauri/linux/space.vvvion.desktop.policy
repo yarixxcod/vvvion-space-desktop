@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>VVVion Space</vendor>
+  <vendor_url>https://vvvion.space</vendor_url>
+  <action id="space.vvvion.desktop.tun">
+    <description>Turn on VVVion Connect for all programs</description>
+    <description xml:lang="ru">Включить VVVion Connect для всех программ</description>
+    <message>VVVion Space needs the password to send the traffic of all programs through the VPN</message>
+    <message xml:lang="ru">VVVion Space нужен пароль, чтобы направить трафик всех программ через VPN</message>
+    <icon_name>vvvion-space-desktop</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/VVVion Space/vpn/vvvion-vpn-helper</annotate>
+  </action>
+</policyconfig>

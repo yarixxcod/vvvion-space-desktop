@@ -35,6 +35,9 @@ impl Reply {
     }
 }
 
+/// The core next to the helper.
+pub const CORE: &str = if cfg!(windows) { "sing-box.exe" } else { "sing-box" };
+
 /// Check the installed binaries, rules, and every parent up to the drive root.
 pub fn install_blocks_tun(path: &Path) -> bool {
     if !helper_path_is_machine_install(path) {
@@ -42,7 +45,10 @@ pub fn install_blocks_tun(path: &Path) -> bool {
     }
     let Some(folder) = path.parent() else { return true };
     let rules = folder.join("vpn-rules");
-    let assets = [path.to_path_buf(), folder.join("sing-box.exe"), folder.join("vvvion-space-desktop.exe"), rules.clone()];
+    let mut assets = vec![path.to_path_buf(), folder.join(CORE), rules.clone()];
+    if cfg!(windows) {
+        assets.push(folder.join("vvvion-space-desktop.exe"));
+    }
     assets.iter().any(|asset| {
         let Ok(canonical) = asset.canonicalize() else { return true };
         users_can_write(asset, true) || users_can_write(&canonical, true)
@@ -56,6 +62,7 @@ pub fn install_blocks_tun(path: &Path) -> bool {
     })
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn unsafe_access_mask(asset: bool) -> u32 {
     // On ancestors, creating another file or subdirectory does not let a user
     // replace the existing child. Deleting children or changing ACLs does.
@@ -64,9 +71,16 @@ fn unsafe_access_mask(asset: bool) -> u32 {
     DELETE_OR_CONTROL | if asset { WRITE_CONTENT } else { 0 }
 }
 
-#[cfg(not(windows))]
-fn users_can_write(_path: &Path, asset: bool) -> bool {
-    unsafe_access_mask(asset) != 0
+/// Everything on the way belongs to root and only root may write there.
+#[cfg(unix)]
+fn users_can_write(path: &Path, _asset: bool) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    path.metadata().map_or(true, |meta| meta.uid() != 0 || meta.mode() & 0o022 != 0)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn users_can_write(_path: &Path, _asset: bool) -> bool {
+    true
 }
 
 #[cfg(windows)]
@@ -150,7 +164,7 @@ pub fn valid_pipe_name(value: &str) -> bool {
 /// The helper name is fixed. The installation location is checked by ACL.
 pub fn helper_path_is_machine_install(path: &Path) -> bool {
     path.file_name().and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case("vvvion-vpn-helper.exe"))
+        .is_some_and(|name| if cfg!(windows) { name.eq_ignore_ascii_case("vvvion-vpn-helper.exe") } else { name == "vvvion-vpn-helper" })
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Request, &'static str> {
@@ -290,7 +304,11 @@ pub fn expected_core_sha256() -> &'static str {
     }
     static SHA: OnceLock<String> = OnceLock::new();
     SHA.get_or_init(|| {
-        let raw = include_str!("../../../src-tauri/sidecar/sing-box.lock.json");
+        let raw = if cfg!(target_os = "linux") {
+            include_str!("../../../src-tauri/sidecar/sing-box.linux.lock.json")
+        } else {
+            include_str!("../../../src-tauri/sidecar/sing-box.lock.json")
+        };
         serde_json::from_str::<Manifest>(raw).expect("sing-box.lock.json").exe_sha256
     })
     .as_str()
@@ -330,7 +348,12 @@ mod tests {
         assert!(!valid_pipe_name(r"\\.\pipe\vvvion-0123456789ABCDEF0123456789abcdef"));
         assert!(!valid_pipe_name(r"\\.\pipe\vvvion-short"));
         assert!(!valid_pipe_name(r"C:\pipe\vvvion-0123456789abcdef0123456789abcdef"));
+        #[cfg(windows)]
         assert!(helper_path_is_machine_install(&Path::new("Apps").join("vvvion-vpn-helper.exe")));
+        #[cfg(not(windows))]
+        assert!(helper_path_is_machine_install(Path::new("/usr/lib/VVVion Space/vpn/vvvion-vpn-helper")));
+        #[cfg(not(windows))]
+        assert!(install_blocks_tun(Path::new("/tmp/vvvion-vpn-helper")), "a folder anyone can write to");
         assert!(!helper_path_is_machine_install(&Path::new("Apps").join("vvvion-vpn-helper.exe.bak")));
         assert!(!helper_path_is_machine_install(Path::new(r"C:\Program Files\VVVion Space\sing-box.exe")));
         assert!(install_blocks_tun(Path::new(r"C:\Users\me\AppData\Local\VVVion Space\vvvion-vpn-helper.exe")));

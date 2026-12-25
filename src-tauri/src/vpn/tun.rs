@@ -4,21 +4,23 @@
 use super::{Failure, Result};
 use serde_json::Value;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::path::Path;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use vvvion_vpn_helper::install_blocks_tun;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use serde::Deserialize;
 #[cfg(windows)]
 use std::fs::File;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::io::{Read, Write};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
 #[cfg(windows)]
-use vvvion_vpn_helper::{valid_pipe_name, MAX_MESSAGE};
+use vvvion_vpn_helper::valid_pipe_name;
+#[cfg(any(windows, target_os = "linux"))]
+use vvvion_vpn_helper::MAX_MESSAGE;
 
 #[cfg(windows)]
 pub struct Helper {
@@ -26,10 +28,54 @@ pub struct Helper {
     process: std::os::windows::io::OwnedHandle,
 }
 
-#[cfg(not(windows))]
+/// Started through pkexec: the desktop asks for the password. Its input and output are the
+/// channel, so when the app ends in any way, the helper reads the end of input and stops.
+#[cfg(target_os = "linux")]
+pub struct Helper {
+    process: std::process::Child,
+    input: Option<std::process::ChildStdin>,
+    output: std::process::ChildStdout,
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub struct Helper;
 
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+fn start(config: &Value) -> Result<Helper> {
+    use std::process::{Command, Stdio};
+    let path = super::platform::core_dir().map_err(|_| Failure("Не найден компонент TUN. Переустановите приложение."))?.join("vvvion-vpn-helper");
+    explain_install(&path)?;
+    let body = serde_json::to_vec(&serde_json::json!({"op":"start","config":config})).map_err(|_| Failure("Не удалось создать конфигурацию VPN"))?;
+    let mut process = Command::new("pkexec")
+        .arg("--disable-internal-agent")
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Failure("В системе нет pkexec. Установите пакет polkit или выберите системный прокси."))?;
+    let (Some(input), Some(output)) = (process.stdin.take(), process.stdout.take()) else { return Err(Failure("Канал VPN закрыт")) };
+    let mut helper = Helper { process, input: Some(input), output };
+    let sent = helper.input.as_mut().map_or(Err(Failure("Канал VPN закрыт")), |input| write_frame(input, &body));
+    // Answers after the person has typed the password.
+    let reply = sent.and_then(|()| read_frame(&mut helper.output));
+    let Ok(reply) = reply else {
+        helper.input = None;
+        // 126: the window was closed or the password was refused. 127: there is nobody to ask.
+        return Err(Failure(match helper.process.wait().ok().and_then(|status| status.code()) {
+            Some(126) => "Отказано в доступе. VPN не включён. Можно использовать системный прокси.",
+            Some(127) => "Система не показала запрос пароля. Проверьте, что запущен агент polkit, или выберите системный прокси.",
+            _ => "Служба VPN закрылась до подключения",
+        }));
+    };
+    let reply: ReplyWire = serde_json::from_slice(&reply).map_err(|_| Failure("Служба VPN ответила некорректно"))?;
+    if !reply.ok {
+        return Err(map_helper(&reply.message));
+    }
+    Ok(helper)
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 pub fn explain_install(path: &Path) -> Result<()> {
     if !path.is_file() {
         return Err(Failure("Не найден компонент TUN. Переустановите приложение."));
@@ -40,12 +86,16 @@ pub fn explain_install(path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg_attr(not(windows), allow(clippy::unused_async))]
 pub async fn launch(config: &Value) -> Result<Helper> {
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let config = config.clone();
+        tauri::async_runtime::spawn_blocking(move || start(&config)).await.map_err(|_| Failure("Не удалось запустить режим TUN"))?
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = config;
-        Err(Failure("Режим TUN доступен только в Windows"))
+        Err(Failure("Режим TUN доступен в Windows и Linux"))
     }
     #[cfg(windows)]
     {
@@ -153,7 +203,7 @@ fn wide(value: &std::ffi::OsStr) -> Vec<u16> {
     value.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[derive(Deserialize)]
 struct ReplyWire {
     ok: bool,
@@ -161,7 +211,7 @@ struct ReplyWire {
     message: String,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn map_helper(message: &str) -> Failure {
     match message {
         "install" => Failure("Каталог установки должен быть доступен для записи только администраторам"),
@@ -171,8 +221,8 @@ fn map_helper(message: &str) -> Failure {
     }
 }
 
-#[cfg(windows)]
-fn write_frame(pipe: &mut File, body: &[u8]) -> Result<()> {
+#[cfg(any(windows, target_os = "linux"))]
+fn write_frame(pipe: &mut impl Write, body: &[u8]) -> Result<()> {
     if body.is_empty() || body.len() > MAX_MESSAGE {
         return Err(Failure("Служба VPN отклонила конфигурацию"));
     }
@@ -181,8 +231,8 @@ fn write_frame(pipe: &mut File, body: &[u8]) -> Result<()> {
     pipe.flush().map_err(|_| Failure("Канал VPN закрыт"))
 }
 
-#[cfg(windows)]
-fn read_frame(pipe: &mut File) -> Result<Vec<u8>> {
+#[cfg(any(windows, target_os = "linux"))]
+fn read_frame(pipe: &mut impl Read) -> Result<Vec<u8>> {
     let mut header = [0_u8; 4];
     pipe.read_exact(&mut header).map_err(|_| Failure("Канал VPN закрыт"))?;
     let len = u32::from_le_bytes(header) as usize;
@@ -195,13 +245,17 @@ fn read_frame(pipe: &mut File) -> Result<Vec<u8>> {
 }
 
 impl Helper {
-    pub fn alive(&self) -> bool {
+    pub fn alive(&mut self) -> bool {
         #[cfg(windows)]
         {
             use std::os::windows::io::AsRawHandle;
             process_alive(self.process.as_raw_handle())
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            matches!(self.process.try_wait(), Ok(None))
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             false
         }
@@ -211,6 +265,15 @@ impl Helper {
         #[cfg(windows)]
         {
             let _ = write_frame(&mut self.pipe, br#"{"op":"stop"}"#);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(mut input) = self.input.take() {
+            // The answer comes when the adapter is gone: the next connection needs its name.
+            if write_frame(&mut input, br#"{"op":"stop"}"#).is_ok() {
+                let _ = read_frame(&mut self.output);
+            }
+            drop(input);
+            let _ = self.process.wait();
         }
     }
 }

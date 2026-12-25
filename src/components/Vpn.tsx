@@ -1,3 +1,4 @@
+import { LINUX } from "../platform";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { api, on, type VpnAccountState, type VpnAccountStatus, type VpnProfile, type VpnSettings, type VpnSnapshot, type VpnStatus, type VpnUsage } from "../api";
 import { bytes, speed } from "../format";
@@ -74,7 +75,7 @@ function modeCopy(status: VpnStatus, capture: VpnSettings["capture"] | undefined
   if (tun) {
     return {
       name: "Режим: TUN",
-      note: "При подключении Windows запросит права администратора. Пока VPN выключен, трафик идёт как обычно.",
+      note: `При подключении ${LINUX ? "система запросит пароль" : "Windows запросит права"} администратора. Пока VPN выключен, трафик идёт как обычно.`,
     };
   }
   return {
@@ -464,13 +465,13 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
       {tab === 3 && <div className="vpn-settings">
         {preferences && <Group title="Режим захвата">
           <Item label="Что идёт через VPN" hint={preferences.capture === "tun"
-            ? "Весь трафик приложений, включая UDP и торренты. Windows запросит права администратора на одну сессию. Режим сохраняется сразу. Запрос прав появляется при подключении. VirtualBox может потерять сеть, пока TUN включён. Входящие подключения к торрентам через VPN обычно недоступны. Сайт VVVion остаётся напрямую."
+            ? "Весь трафик приложений, включая UDP и торренты. " + (LINUX ? "Система запросит пароль администратора." : "Windows запросит права администратора на одну сессию.") + " Режим сохраняется сразу. Запрос прав появляется при подключении. VirtualBox может потерять сеть, пока TUN включён. Входящие подключения к торрентам через VPN обычно недоступны. Сайт VVVion остаётся напрямую."
             : "По умолчанию. Браузеры и программы, которые используют системный прокси. Торренты и остальные приложения могут идти напрямую. Входящие подключения торрентов через VPN недоступны. Права администратора не нужны."}>
             {(ids) => <Segmented value={preferences.capture} options={captureOptions} labelledBy={ids.label}
               onChange={setCapture} disabled={busy} />}
           </Item>
         </Group>}
-        <Group title="Системный прокси Windows">
+        <Group title="Системный прокси">
           <Item label="Восстановление прокси" hint="Возвращает прежние настройки, если текущий прокси всё ещё тот, что назначил VPN.">
             {() => <button className="m3-btn tonal" disabled={busy} onClick={() => void run(async () => update(await api.vpnDisconnect()))}>
               Восстановить настройки

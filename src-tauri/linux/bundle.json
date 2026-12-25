@@ -1,0 +1,27 @@
+{
+  "bundle": {
+    "shortDescription": "VVVion Space для Linux",
+    "resources": {
+      "binaries/linux/sing-box": "vpn/sing-box",
+      "binaries/linux/vvvion-vpn-helper": "vpn/vvvion-vpn-helper",
+      "sidecar/vpn-rules/": "vpn/vpn-rules/",
+      "sidecar/sing-box.LICENSE": "licenses/sing-box.LICENSE",
+      "sidecar/sing-box.SOURCE.txt": "licenses/sing-box.SOURCE.txt",
+      "sidecar/russia-v2ray-rules-dat.LICENSE": "licenses/GPL-3.0.txt",
+      "sidecar/rules.lock.json": "licenses/vpn-rules.sources.json"
+    },
+    "linux": {
+      "deb": {
+        "section": "net",
+        "depends": ["pkexec | policykit-1", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"],
+        "recommends": ["gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "xdg-utils"],
+        "files": { "/usr/share/polkit-1/actions/space.vvvion.desktop.policy": "linux/space.vvvion.desktop.policy" }
+      },
+      "rpm": {
+        "depends": ["polkit"],
+        "recommends": ["gstreamer1-plugins-good", "gstreamer1-plugins-bad-free", "gstreamer1-plugin-libav", "xdg-utils"],
+        "files": { "/usr/share/polkit-1/actions/space.vvvion.desktop.policy": "linux/space.vvvion.desktop.policy" }
+      }
+    }
+  }
+}

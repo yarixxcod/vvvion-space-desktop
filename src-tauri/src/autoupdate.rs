@@ -269,6 +269,8 @@ fn idle(app: &AppHandle) -> bool {
         !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false)
     });
     hidden
+        // Linux asks for the password at every installation, so a person starts it.
+        && !cfg!(target_os = "linux")
         && !state.media.lock().playing
         && !state.downloads.has_active()
         && state.engine.get().is_none_or(|engine| {

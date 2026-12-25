@@ -1,3 +1,4 @@
+import { LINUX } from "../platform";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, type AppInfo, type AppSettings, type TorrentSettings, type UpdateInfo } from "../api";
 import type { ReadyUpdate } from "../update-status";
@@ -322,7 +323,7 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                 <ToggleItem icon="downloads" label="Ход загрузки на панели задач" hint="Полоса на кнопке приложения, пока скачиваются торренты или обновление" checked={app.taskbarProgress} onChange={(v) => saveApp({ taskbarProgress: v })} />
               </Group>
               <Group title="Запуск">
-                <ToggleItem icon="power" label="Запускать вместе с Windows" hint="Запуск свёрнутым в трей" checked={app.autostart} onChange={(v) => saveApp({ autostart: v })} />
+                <ToggleItem icon="power" label={LINUX ? "Запускать при входе в систему" : "Запускать вместе с Windows"} hint="Запуск свёрнутым в трей" checked={app.autostart} onChange={(v) => saveApp({ autostart: v })} />
                 <ToggleItem icon="window" label="Всегда запускать свёрнутым" hint="Окно откроется по значку в трее" checked={app.startMinimized} onChange={(v) => saveApp({ startMinimized: v })} />
               </Group>
             </>
@@ -331,7 +332,7 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
           {cat === "windows" && app && (
             <>
               <Group title="Ссылки и клавиши">
-                <ToggleItem icon="magnet" label="Открывать magnet-ссылки в VVVion" hint="Регистрирует приложение как обработчик magnet: в Windows" checked={app.magnetHandler} onChange={(v) => saveApp({ magnetHandler: v })} />
+                <ToggleItem icon="magnet" label="Открывать magnet-ссылки в VVVion" hint="Регистрирует приложение как обработчик magnet: в системе" checked={app.magnetHandler} onChange={(v) => saveApp({ magnetHandler: v })} />
                 <ToggleItem
                   icon="keyboard"
                   label="Глобальные медиаклавиши"
@@ -360,7 +361,7 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                 <div className="banner warn" role="status">
                   <Icon name="warn" size={18} />
                   <span>
-                    Версия {info.updateFailed} скачивалась, но не установилась. Обычно это значит, что в окне Windows «Разрешить изменения?» нажали «Нет». Попробуйте ещё раз и нажмите «Да».
+                    Версия {info.updateFailed} скачивалась, но не установилась. {LINUX ? "Обычно это значит, что окно с паролем закрыли. Попробуйте ещё раз и введите пароль." : "Обычно это значит, что в окне Windows «Разрешить изменения?» нажали «Нет». Попробуйте ещё раз и нажмите «Да»."}
                   </span>
                 </div>
               )}

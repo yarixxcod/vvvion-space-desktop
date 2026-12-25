@@ -343,12 +343,12 @@ pub fn app_settings_set(app: AppHandle, webview: Webview, settings: AppSettings)
             return Err(error);
         }
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if !old.magnet_handler && new.magnet_handler {
         use tauri_plugin_deep_link::DeepLinkExt;
         let _ = app.deep_link().register("magnet");
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if old.magnet_handler && !new.magnet_handler {
         use tauri_plugin_deep_link::DeepLinkExt;
         let _ = app.deep_link().unregister("magnet");

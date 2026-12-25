@@ -30,7 +30,7 @@
     Object.defineProperty(window, "VvvionDesktop", {
       value: Object.freeze({
         isDesktop: true,
-        platform: "windows",
+        platform: "__VV_DESKTOP_PLATFORM__",
         version: "__VV_DESKTOP_VERSION__",
         apiVersion: 1,
         features: Object.freeze(FEATURES.slice()),

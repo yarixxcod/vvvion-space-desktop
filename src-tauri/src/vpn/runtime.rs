@@ -55,18 +55,16 @@ fn open_core(path: &Path) -> Result<std::fs::File> {
             .map_err(|_| Failure("Ядро VPN отсутствует в установке"));
     }
     #[cfg(not(windows))]
-    {
-        let _ = path;
-        Err(Failure("Ядро VPN отсутствует в установке"))
-    }
+    std::fs::File::open(path).map_err(|_| Failure("Ядро VPN отсутствует в установке"))
 }
 
 fn verified_binary() -> Result<(PathBuf, std::fs::File)> {
-    let executable =
-        std::env::current_exe().map_err(|_| Failure("Не найден каталог приложения"))?;
-    let binary = executable.with_file_name("sing-box.exe");
-    let manifest: Manifest = serde_json::from_str(include_str!("../../sidecar/sing-box.lock.json"))
-        .map_err(|_| Failure("Повреждён манифест VPN"))?;
+    #[cfg(not(target_os = "linux"))]
+    let binary = std::env::current_exe().map_err(|_| Failure("Не найден каталог приложения"))?.with_file_name("sing-box.exe");
+    #[cfg(target_os = "linux")]
+    let binary = platform::core_dir().map_err(|_| Failure("Ядро VPN отсутствует в установке"))?.join("sing-box");
+    let lock = if cfg!(target_os = "linux") { include_str!("../../sidecar/sing-box.linux.lock.json") } else { include_str!("../../sidecar/sing-box.lock.json") };
+    let manifest: Manifest = serde_json::from_str(lock).map_err(|_| Failure("Повреждён манифест VPN"))?;
     let mut file = open_core(&binary)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 32 * 1024];
@@ -153,8 +151,8 @@ impl Session {
         selected: &str,
         settings: &vvvion_vpn::Settings,
     ) -> Result<Self> {
-        if !cfg!(windows) {
-            return Err(Failure("Подключение VPN доступно в Windows"));
+        if !cfg!(any(windows, target_os = "linux")) {
+            return Err(Failure("Подключение VPN доступно в Windows и Linux"));
         }
         // This path is the loopback mixed inbound only. TUN is `start_tun`.
         // Latency and diagnostics reuse `start` and must not open an adapter.
@@ -244,7 +242,7 @@ impl Session {
                 }
                 if let Some(path) = backup {
                     platform::apply_proxy(path, proxy_port)
-                        .map_err(|_| Failure("Не удалось включить системный прокси Windows"))?;
+                        .map_err(|_| Failure(if cfg!(windows) { "Не удалось включить системный прокси Windows" } else { "Этот рабочий стол не дал включить системный прокси. Выберите в настройках Connect режим TUN." }))?;
                 }
                 session.running_since = Instant::now();
                 return Ok(session);
@@ -255,7 +253,7 @@ impl Session {
     }
 
     pub fn alive(&mut self) -> bool {
-        if let Some(helper) = &self.helper {
+        if let Some(helper) = &mut self.helper {
             return helper.alive();
         }
         self.child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)))
@@ -279,7 +277,7 @@ impl Session {
         }
         if let Some(path) = self.proxy_backup.take() {
             platform::restore_proxy(&path)
-                .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))?;
+                .map_err(|_| Failure("Не удалось восстановить системный прокси"))?;
         }
         Ok(())
     }
@@ -293,8 +291,8 @@ impl Session {
         selected: &str,
         settings: &vvvion_vpn::Settings,
     ) -> Result<Self> {
-        if !cfg!(windows) {
-            return Err(Failure("Режим TUN доступен только в Windows"));
+        if !cfg!(any(windows, target_os = "linux")) {
+            return Err(Failure("Режим TUN доступен в Windows и Linux"));
         }
         let (binary, core_lock) = verified_binary()?;
         let controller = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| Failure("Нет локального порта для управления VPN"))?;

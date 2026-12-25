@@ -13,7 +13,7 @@ Init-скрипт `src-tauri/src/site-init.js` выполняется в WebView
 ```ts
 window.VvvionDesktop: {
   isDesktop: true;
-  platform: "windows";
+  platform: "windows" | "linux";
   version: string;            // версия приложения
   apiVersion: 1;
   features: readonly string[]; // ["notify","torrent","media","downloads","shortcuts"]

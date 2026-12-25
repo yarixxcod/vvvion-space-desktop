@@ -1,7 +1,10 @@
-//! One elevated TUN session. The first argument is a pipe name
-//! `\\.\pipe\vvvion-<32 hex>`. The second argument identifies the requesting app process.
-//! There is no other way to choose an executable.
+//! One elevated TUN session. There is no way to choose an executable.
+//!
+//! Windows: the first argument is a pipe name `\\.\pipe\vvvion-<32 hex>`, the second
+//! identifies the requesting app process.
+//! Linux: no arguments; pkexec starts the helper and the app talks through its input and output.
 
+#[cfg(windows)]
 fn main() {
     let mut args = std::env::args();
     let _argv0 = args.next();
@@ -11,17 +14,152 @@ fn main() {
     if args.next().is_some() || !vvvion_vpn_helper::valid_pipe_name(&pipe) {
         std::process::exit(2);
     }
-    #[cfg(windows)]
-    {
-        if let Err(code) = windows::serve(&pipe, caller) {
-            std::process::exit(code);
-        }
+    if let Err(code) = windows::serve(&pipe, caller) {
+        std::process::exit(code);
     }
-    #[cfg(not(windows))]
-    {
-        let _ = (pipe, caller);
-        eprintln!("vvvion-vpn-helper runs only on Windows");
-        std::process::exit(1);
+}
+
+#[cfg(target_os = "linux")]
+fn main() {
+    if std::env::args().count() != 1 {
+        std::process::exit(2);
+    }
+    if let Err(code) = linux::serve() {
+        std::process::exit(code);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn main() {
+    eprintln!("vvvion-vpn-helper runs only on Windows and Linux");
+    std::process::exit(1);
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Arc, Mutex, MutexGuard};
+    use std::time::{Duration, Instant};
+    use vvvion_vpn_helper::{decode, expected_core_sha256, install_blocks_tun, sha256_hex, Reply, Request, CORE, MAX_MESSAGE};
+
+    type Slot = Arc<Mutex<Option<Child>>>;
+
+    fn lock(slot: &Slot) -> MutexGuard<'_, Option<Child>> {
+        slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn serve() -> Result<(), i32> {
+        // SAFETY: the call has no arguments and cannot fail.
+        if unsafe { libc::geteuid() } != 0 {
+            return Err(3);
+        }
+        let slot = Slot::default();
+        watch(slot.clone());
+        let (mut input, mut output) = (std::io::stdin().lock(), std::io::stdout().lock());
+        // The end of input means that the app has gone.
+        while let Ok(frame) = read_frame(&mut input) {
+            let reply = match decode(&frame) {
+                Ok(Request::Status) => Reply::ok(lock(&slot).as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)))),
+                Ok(Request::Stop) => {
+                    stop(&slot);
+                    Reply::ok(false)
+                }
+                Ok(Request::Start { config }) => match start(&slot, &config) {
+                    Ok(()) => Reply::ok(true),
+                    Err(message) => Reply::err(message),
+                },
+                Err(message) => Reply::err(message),
+            };
+            if write_reply(&mut output, &reply).is_err() {
+                break;
+            }
+        }
+        stop(&slot);
+        Ok(())
+    }
+
+    /// The app sees that the core has died by the end of the helper.
+    fn watch(slot: Slot) {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(500));
+            if lock(&slot).as_mut().is_some_and(|child| !matches!(child.try_wait(), Ok(None))) {
+                std::process::exit(4);
+            }
+        });
+    }
+
+    fn start(slot: &Slot, config: &serde_json::Value) -> Result<(), &'static str> {
+        let mut slot = lock(slot);
+        if slot.is_some() {
+            return Err("busy");
+        }
+        let helper = std::env::current_exe().map_err(|_| "start")?;
+        if install_blocks_tun(&helper) {
+            return Err("install");
+        }
+        let binary = helper.with_file_name(CORE);
+        if sha256_hex(&std::fs::read(&binary).map_err(|_| "hash")?) != expected_core_sha256() {
+            return Err("hash");
+        }
+        let mut command = Command::new(&binary);
+        command.args(["run", "-c", "stdin", "--disable-color"]).current_dir("/").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        // SAFETY: only an async-signal-safe call between fork and exec. This runs on the main
+        // thread, which lives as long as the helper, so the core never outlives the helper.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = command.spawn().map_err(|_| "start")?;
+        let payload = serde_json::to_vec(config).map_err(|_| "start")?;
+        let sent = child.stdin.take().map(|mut input| input.write_all(&payload));
+        if !matches!(sent, Some(Ok(()))) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("start");
+        }
+        *slot = Some(child);
+        Ok(())
+    }
+
+    /// Asks first: the core removes its routes on the way out.
+    fn stop(slot: &Slot) {
+        let Some(mut child) = lock(slot).take() else { return };
+        // SAFETY: the child is not reaped yet, so the number is still its own.
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if !matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    fn read_frame(input: &mut impl Read) -> std::io::Result<Vec<u8>> {
+        let mut header = [0_u8; 4];
+        input.read_exact(&mut header)?;
+        let len = u32::from_le_bytes(header) as usize;
+        if len == 0 || len > MAX_MESSAGE {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        let mut body = vec![0_u8; len];
+        input.read_exact(&mut body)?;
+        Ok(body)
+    }
+
+    fn write_reply(output: &mut impl Write, reply: &Reply) -> std::io::Result<()> {
+        let body = serde_json::to_vec(reply).map_err(std::io::Error::other)?;
+        output.write_all(&(body.len() as u32).to_le_bytes())?;
+        output.write_all(&body)?;
+        output.flush()
     }
 }
 

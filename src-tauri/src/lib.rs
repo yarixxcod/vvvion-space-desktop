@@ -21,6 +21,8 @@ mod vpn;
 mod winstate;
 #[cfg(windows)]
 mod windows_webview;
+#[cfg(target_os = "linux")]
+mod linux_view;
 
 use app_settings::AppSettings;
 use downloads::Downloads;
@@ -35,6 +37,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::webview::{DownloadEvent, NewWindowResponse, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, RunEvent, WebviewUrl, WindowEvent};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use vvvion_torrent::Engine;
@@ -103,6 +106,11 @@ pub fn layout(app: &AppHandle) {
     let sidebar = if state.settings.lock().sidebar_compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDE };
     // fullscreen hides the title bar; otherwise everything starts below it
     let top = if win.is_fullscreen().unwrap_or(false) { 0.0 } else { chrome::TITLEBAR_H };
+    #[cfg(target_os = "linux")]
+    linux_view::layout(&win, linux_view::Shape { native, sidebar: sidebar as i32, top: top as i32 });
+    if cfg!(target_os = "linux") {
+        return;
+    }
     let body = (size.height - top).max(1.0);
     if let Some(bar) = app.get_webview("titlebar") {
         if top > 0.0 {
@@ -181,9 +189,9 @@ pub fn handle_open(app: &AppHandle, req: OpenRequest) {
     }
 }
 
-/// Where a click on a Windows notification leads.
+/// Where a click on a notification leads.
 #[derive(Clone, Debug)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) enum Open {
     Main,
     Site(String),
@@ -212,12 +220,39 @@ pub(crate) fn notify_open(app: &AppHandle, title: &str, body: &str, open: Open) 
             Err(error) => tracing::warn!("notification: {error}"),
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let (app, title) = (app.clone(), title.to_owned());
+        // The text of a notification is markup on Linux.
+        let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        // The answer comes when the person clicks or the notification goes away.
+        std::thread::spawn(move || {
+            let shown = notify_rust::Notification::new()
+                .appname("VVVion Space")
+                .icon("vvvion-space-desktop")
+                .hint(notify_rust::Hint::DesktopEntry("VVVion Space".into()))
+                .summary(&title)
+                .body(&body)
+                .action("default", "Открыть")
+                .show();
+            match shown {
+                Ok(handle) => handle.wait_for_action(|action| {
+                    if action == "default" {
+                        let target = app.clone();
+                        let _ = app.run_on_main_thread(move || follow(&target, open));
+                    }
+                }),
+                Err(error) => tracing::warn!("notification: {error}"),
+            }
+        });
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = open;
+    #[cfg(not(target_os = "linux"))]
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn follow(app: &AppHandle, open: Open) {
     show_main(app);
     match open {
@@ -406,7 +441,7 @@ fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
     let win_app = app.clone();
     let dl_app = app.clone();
     WebviewBuilder::new("site", WebviewUrl::External(url))
-        .initialization_script(SITE_INIT_JS.replace("__VV_DESKTOP_VERSION__", &app.package_info().version.to_string()))
+        .initialization_script(SITE_INIT_JS.replace("__VV_DESKTOP_VERSION__", &app.package_info().version.to_string()).replace("__VV_DESKTOP_PLATFORM__", std::env::consts::OS))
         .zoom_hotkeys_enabled(true)
         .disable_drag_drop_handler() // the site handles its own drag & drop uploads
         .on_navigation(move |url| match nav::decide(url) {
@@ -577,7 +612,7 @@ fn start_engine(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if std::env::args().any(|arg| arg == "--restore-proxy") {
-        // No window, no Tauri. Used by the NSIS pre-install and pre-uninstall hooks.
+        // No window, no Tauri. Used by the installers before an update and a removal.
         std::process::exit(vpn::restore_for_uninstall());
     }
     tracing_subscriber::fmt()
@@ -743,13 +778,13 @@ pub fn run() {
             chrome::restore(&handle, &window);
             let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
             let sidebar = if compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDE };
-            // The site starts blank on Windows so the UA is set before its first request.
+            // The site starts blank so the UA is set before its first request.
             let start_url: url::Url = format!("{}{}", nav::SITE_ORIGIN, start_path)
                 .parse()
                 .expect("valid site url");
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             let initial_url = "about:blank".parse().expect("valid blank url");
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             let initial_url = start_url;
             // Site first, shell second: the shell is drawn on top of the site.
             let site = window.add_child(
@@ -760,16 +795,22 @@ pub fn run() {
             #[cfg(windows)]
             windows_webview::navigate_site(&site, start_url);
             let _ = site.set_zoom(zoom);
-            window.add_child(
+            let _shell = window.add_child(
                 local_webview("shell", "index.html"),
                 LogicalPosition::new(0.0, chrome::TITLEBAR_H),
                 LogicalSize::new(sidebar, size.height - chrome::TITLEBAR_H),
             )?;
-            window.add_child(
+            let _titlebar = window.add_child(
                 local_webview("titlebar", "titlebar.html"),
                 LogicalPosition::new(0.0, 0.0),
                 LogicalSize::new(size.width, chrome::TITLEBAR_H),
             )?;
+            #[cfg(target_os = "linux")]
+            {
+                let shape = linux_view::Shape { native: false, sidebar: sidebar as i32, top: chrome::TITLEBAR_H as i32 };
+                linux_view::stack(&window, [("site", &site), ("shell", &_shell), ("titlebar", &_titlebar)], shape)?;
+                linux_view::open_site(&site, start_url);
+            }
             layout(&handle);
             if !minimized {
                 window.show()?;
@@ -798,7 +839,7 @@ pub fn run() {
             }
             autoupdate::after_start(&handle);
 
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             if magnet_handler {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 if let Err(e) = app.deep_link().register_all() {
@@ -838,7 +879,7 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                     if !state.tray_hint_shown.swap(true, Ordering::SeqCst) {
-                        notify(app, "VVVion Space работает в трее", "Загрузки и музыка продолжаются. Выйти можно из меню значка в трее.");
+                        notify(app, "VVVion Space работает в трее", if cfg!(target_os = "linux") { "Загрузки и музыка продолжаются. Если значка в трее нет, откройте программу ещё раз из меню приложений." } else { "Загрузки и музыка продолжаются. Выйти можно из меню значка в трее." });
                     }
                 } else {
                     api.prevent_close();

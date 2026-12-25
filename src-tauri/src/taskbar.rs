@@ -48,8 +48,13 @@ pub fn badge(count: u32) -> Vec<u8> {
 
 pub fn set_badge(app: &AppHandle, count: u32) {
     let changed = app.state::<AppState>().unread.swap(count, Ordering::SeqCst) != count;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = changed;
+    // Docks that know the Unity launcher protocol: Ubuntu, KDE, Dash to Dock.
+    #[cfg(target_os = "linux")]
+    if let Some(window) = app.get_window("main").filter(|_| changed) {
+        let _ = window.set_badge_count((count > 0).then_some(i64::from(count)));
+    }
     #[cfg(windows)]
     if let Some(window) = app.get_window("main").filter(|_| changed) {
         let icon = (count > 0).then(|| tauri::image::Image::new_owned(badge(count), SIDE, SIDE));

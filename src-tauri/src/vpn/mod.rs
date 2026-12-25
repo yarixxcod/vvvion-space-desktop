@@ -8,7 +8,10 @@ mod platform;
 mod runtime;
 mod tun;
 mod usage;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod platform;
+#[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
     use serde::{Deserialize, Serialize};
     use std::io;
@@ -90,9 +93,12 @@ pub struct Service {
 }
 
 pub fn recover(data_dir: &Path) -> Result<()> {
+    // Windows ends the core together with the app by itself.
+    #[cfg(target_os = "linux")]
+    platform::stop_bundled_core();
     // Same predicate as `--restore-proxy`: if the user replaced our proxy, do not write it back.
     platform::restore_proxy(&data_dir.join("vpn/proxy-backup.bin"))
-        .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))
+        .map_err(|_| Failure("Не удалось восстановить системный прокси"))
 }
 
 /// Roaming data directory Tauri uses for identifier `space.vvvion.desktop`.
@@ -458,7 +464,7 @@ impl Service {
         }
         let backup = self.path.join("proxy-backup.bin");
         platform::restore_proxy(&backup)
-            .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))?;
+            .map_err(|_| Failure("Не удалось восстановить системный прокси"))?;
         self.error = None;
         self.phase = if self.settings.capture == vvvion_vpn::Capture::Tun { "elevating" } else { "connecting" };
         let profiles = self.active_profiles().cloned().collect::<Vec<_>>();
@@ -575,7 +581,7 @@ impl Service {
             session.stop()?;
         }
         platform::restore_proxy(&self.path.join("proxy-backup.bin"))
-            .map_err(|_| Failure("Не удалось восстановить системный прокси Windows"))
+            .map_err(|_| Failure("Не удалось восстановить системный прокси"))
     }
 
     async fn select(&mut self, selected: String) -> Result<Status> {
