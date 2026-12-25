@@ -2,12 +2,12 @@
 //! the transfer; we pick a safe destination, keep a small list and notify on finish.
 
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SiteDownload {
     pub id: u64,
@@ -30,6 +30,19 @@ struct DownloadEntry {
 struct DownloadState {
     entries: Vec<DownloadEntry>,
     seq: u64,
+    file: Option<PathBuf>,
+}
+
+impl DownloadState {
+    fn save(&self) {
+        let Some(file) = &self.file else { return };
+        let items: Vec<&SiteDownload> = self.entries.iter().map(|entry| &entry.item).collect();
+        let tmp = file.with_extension("tmp");
+        let saved = serde_json::to_vec(&items).map_err(std::io::Error::other).and_then(|bytes| std::fs::write(&tmp, bytes)).and_then(|()| std::fs::rename(&tmp, file));
+        if let Err(error) = saved {
+            tracing::warn!("cannot save the download list: {error}");
+        }
+    }
 }
 
 #[derive(Default)]
@@ -88,6 +101,21 @@ fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 impl Downloads {
+    /// The list from the last session. A transfer cut off by exit is shown as failed.
+    pub fn open(file: PathBuf) -> Self {
+        let mut items: Vec<SiteDownload> = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        for item in &mut items {
+            if item.state == "active" {
+                item.state = "failed".into();
+            }
+            // Never trust a flag from a file that anyone could edit.
+            item.risky = vvvion_torrent::sanitize::is_risky(&item.path);
+        }
+        let seq = items.iter().map(|item| item.id).max().unwrap_or(0);
+        let entries = items.into_iter().map(|item| DownloadEntry { url_hash: 0, item }).collect();
+        Self(Mutex::new(DownloadState { entries, seq, file: Some(file) }))
+    }
+
     /// Reserves a destination while holding the same lock used to register the download.
     pub fn start(&self, url: &str, dir: &Path, suggested: &str) -> Option<PathBuf> {
         let (stem, ext) = safe_name(suggested);
@@ -117,6 +145,7 @@ impl Downloads {
             finished_at: None,
         };
         state.entries.push(DownloadEntry { item, url_hash: url_hash(url) });
+        state.save();
         Some(path)
     }
 
@@ -144,6 +173,7 @@ impl Downloads {
             }
             true
         });
+        state.save();
         Some(finished)
     }
 
@@ -160,7 +190,9 @@ impl Downloads {
     }
 
     pub fn clear_finished(&self) {
-        self.0.lock().entries.retain(|entry| entry.item.state == "active");
+        let mut state = self.0.lock();
+        state.entries.retain(|entry| entry.item.state == "active");
+        state.save();
     }
 }
 
@@ -209,6 +241,27 @@ mod tests {
         assert!(stem.encode_utf16().count() + ext.encode_utf16().count() <= 180);
         assert_eq!(ext, ".torrent");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_list_survives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("vv-dl-list-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("downloads.json");
+        let downloads = Downloads::open(file.clone());
+        assert!(downloads.list().is_empty());
+        let done = downloads.start("https://example.com/a?token=secret", &dir, "a.pdf").unwrap();
+        downloads.finish("https://example.com/a?token=secret", Some(done), true).unwrap();
+        downloads.start("https://example.com/b", &dir, "b.pdf").unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("secret"));
+        let again = Downloads::open(file.clone());
+        assert!(!again.has_active());
+        assert_eq!(again.list().iter().map(|item| item.state.as_str()).collect::<Vec<_>>(), ["failed", "done"]);
+        again.start("https://example.com/c", &dir, "c.pdf").unwrap();
+        assert_eq!(again.list()[0].id, 3, "numbers do not repeat");
+        std::fs::write(&file, b"[broken").unwrap();
+        assert!(Downloads::open(file).list().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -47,6 +47,7 @@ export function Sidebar(props: {
       <button className="brand" title="VVVion Space" aria-label="VVVion Space — главная" onClick={() => onSite("/")}>
         <Logo size={compact ? 28 : 32} />
       </button>
+      <div className="nav-scroll">
       <div className="nav-group">
         {SITE_SECTIONS.map((s, i) => (
           <button
@@ -90,7 +91,7 @@ export function Sidebar(props: {
           {!compact && <span>Обновление</span>}
         </button>
       )}
-      <div className="nav-spacer" />
+      </div>
       {media && media.title && (
         <div className="mini-player" title={`${media.title}${media.artist ? " — " + media.artist : ""}`}>
           <button className="icon-btn" title="Предыдущий" aria-label="Предыдущий трек" onClick={() => void api.media("previoustrack")}>

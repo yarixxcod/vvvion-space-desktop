@@ -69,9 +69,10 @@ function Tray() {
       </section>
 
       <div className="tray-section">
+        <button onClick={() => act("ask")}><MaterialIcon name="add_comment" size={19} />Новый вопрос</button>
         <button onClick={() => act("vpn")}><MaterialIcon name="shield_lock" size={19} />Connect</button>
         <button onClick={() => act("torrents")}><MaterialIcon name="swap_vert" size={19} />Торренты</button>
-        <button onClick={() => act("fullscreen")}><MaterialIcon name="fullscreen" size={19} />Во весь экран</button>
+        
         <button onClick={() => act("updates")}><MaterialIcon name="system_update_alt" size={19} /><span>
           {progress ? updateLabel(progress) : ready ? `Обновление ${ready.version} готово` : "Обновления"}
           {progress?.phase === "downloading" && <small>{updateBytes(progress.bytesPerSecond)}/с</small>}

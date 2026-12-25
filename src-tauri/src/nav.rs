@@ -66,6 +66,11 @@ pub fn decide(url: &Url) -> NavDecision {
     }
 }
 
+/// A file of the site in a new tab (a PDF, a picture) must not replace the site itself.
+pub fn is_site_file(url: &Url) -> bool {
+    is_site(url) && url.path().starts_with("/api/") && !url.path().starts_with("/api/auth/")
+}
+
 /// Only plain same-site paths: "/c/chat", "/chat/abc?x=1". No scheme, no "//", no backslashes.
 pub fn safe_site_path(path: &str) -> Option<String> {
     let p = path.trim();
@@ -211,6 +216,13 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_of_the_site_are_told_from_its_pages() {
+        for (address, file) in [("https://vvvion.space/api/disk/abc", true), ("https://vvvion.space/?place=disk", false), ("https://vvvion.space/api/auth/callback/x", false), ("https://vvvion.space/c/feed", false), ("https://example.com/api/disk/abc", false)] {
+            assert_eq!(is_site_file(&Url::parse(address).unwrap()), file, "{address}");
+        }
+    }
 
     fn u(s: &str) -> Url {
         Url::parse(s).unwrap()

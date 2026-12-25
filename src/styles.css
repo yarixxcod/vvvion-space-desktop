@@ -157,7 +157,6 @@ input, textarea, .mono, .path { user-select: text; }
   line-height: 16px;
 }
 .nav-sep { width: 62%; height: 1px; background: var(--line); margin: 7px 0; flex: none; }
-.nav-spacer { flex: 1; }
 .nav-tools, .mini-player { display: flex; align-items: center; gap: 2px; }
 .nav-tools { padding-top: 3px; flex-wrap: wrap; justify-content: center; }
 .nav-tools .icon-btn, .mini-player .icon-btn { width: 28px; height: 28px; }
@@ -166,7 +165,8 @@ input, textarea, .mono, .path { user-select: text; }
 .mini-player { flex-direction: column; padding: 4px 0; width: 100%; }
 .mini-player .play { background: var(--tonal); color: var(--tonal-fg); }
 
-@media (max-height: 680px) {
+/* A laptop screen: everything has to fit, the lower buttons used to end up below the window. */
+@media (max-height: 860px) {
   .sidebar { padding-block: 6px; }
   .sidebar .brand { margin-bottom: 4px; }
   .nav-item { gap: 0; padding-block: 2px; line-height: 1.25; }
@@ -175,6 +175,12 @@ input, textarea, .mono, .path { user-select: text; }
   .mini-player { flex-direction: row; flex-wrap: wrap; justify-content: center; }
   .mini-player .icon-btn { width: 18px; height: 24px; }
 }
+@media (max-height: 640px) {
+  .sidebar .nav-item > span:last-child:not(.nav-indicator) { display: none; }
+  .nav-indicator { height: 28px; }
+}
+.nav-scroll { flex: 1 1 0; min-height: 0; width: 100%; overflow: hidden auto; scrollbar-width: none; display: grid; justify-items: center; align-content: start; }
+.nav-scroll .nav-sep { justify-self: center; }
 
 /* ---------- logo (same idea as the site mark) ---------- */
 .logo { position: relative; display: grid; place-items: center; }
@@ -259,6 +265,7 @@ input, textarea, .mono, .path { user-select: text; }
 .panel-head h1 { margin: 0; font-size: clamp(27px, 3vw, 38px); font-weight: 640; line-height: 1.14; letter-spacing: -.035em; }
 .panel-head p { margin: 7px 0 0; }
 .banner { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-radius: 16px; background: var(--subtle); margin: 10px 0; font-size: 13px; }
+.banner > svg { flex: none; }
 .banner.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--elev)); }
 .spinner { width: 14px; height: 14px; border-radius: 99px; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
 .empty { display: grid; justify-items: center; gap: 6px; padding: 44px 20px; color: var(--faint); text-align: center; }
@@ -612,3 +619,24 @@ kbd { display: inline-grid; place-items: center; min-width: 28px; height: 26px; 
 .update-download progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .update-download small { opacity: .82; }
 .update-nav { color: var(--accent); }
+
+/* Updates */
+.update-card { padding: 18px; display: grid; gap: 16px; }
+.update-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.update-head .grow { display: grid; gap: 2px; min-width: 200px; }
+.update-head strong { font-size: 17px; font-weight: 650; }
+.update-mark { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 16px; background: var(--secondary); color: var(--secondary-fg); }
+.update-mark.new { background: var(--tonal); color: var(--tonal-fg); }
+.update-notes { border-top: 1px solid var(--line); padding-top: 14px; }
+.update-notes h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+.update-notes p { margin: 0; white-space: pre-line; max-height: 260px; overflow: auto; color: var(--muted); line-height: 1.55; user-select: text; }
+.m3-select { min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--elev); color: var(--fg); cursor: pointer; }
+
+/* Downloads */
+.dl-search { width: min(360px, 100%); min-height: 40px; margin: 0 0 6px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--elev); }
+.dl-day { margin: 16px 4px 4px; font-size: 13px; font-weight: 650; color: var(--muted); }
+.dl-day:first-child { margin-top: 0; }
+.dl-kind { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 14px; background: var(--subtle); color: var(--accent); }
+.dl-row.st-failed .dl-kind { color: var(--danger); }
+.dl-row .pill { margin-left: 8px; }
+.dl-bar { width: 100%; height: 4px; margin-top: 8px; accent-color: var(--accent); }

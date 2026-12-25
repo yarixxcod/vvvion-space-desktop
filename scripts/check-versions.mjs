@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import "./check-webview-isolation.mjs";
+import "./release-notes.mjs";
 const conf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).version;
 const pkg = JSON.parse(readFileSync("package.json", "utf8")).version;
 const cargoText = readFileSync("Cargo.toml", "utf8");

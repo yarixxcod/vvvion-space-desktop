@@ -13,7 +13,10 @@ mod autoupdate;
 mod chrome;
 mod commands;
 mod downloads;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod legacy;
 mod nav;
+mod taskbar;
 mod vpn;
 mod winstate;
 #[cfg(windows)]
@@ -68,6 +71,9 @@ pub struct AppState {
     pub site_theme: Mutex<Option<String>>,
     pub quitting: AtomicBool,
     pub tray_hint_shown: AtomicBool,
+    /// A page of the site has started at least once in this session.
+    pub site_seen: AtomicBool,
+    pub unread: std::sync::atomic::AtomicU32,
 }
 
 impl AppState {
@@ -175,8 +181,53 @@ pub fn handle_open(app: &AppHandle, req: OpenRequest) {
     }
 }
 
+/// Where a click on a Windows notification leads.
+#[derive(Clone, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum Open {
+    Main,
+    Site(String),
+    Panel(&'static str),
+}
+
 pub(crate) fn notify(app: &AppHandle, title: &str, body: &str) {
+    notify_open(app, title, body, Open::Main);
+}
+
+pub(crate) fn notify_open(app: &AppHandle, title: &str, body: &str, open: Open) {
+    #[cfg(windows)]
+    {
+        let target = app.clone();
+        let shown = tauri_winrt_notification::Toast::new(&app.config().identifier)
+            .title(title)
+            .text1(body)
+            .on_activated(move |_| {
+                let (app, open) = (target.clone(), open.clone());
+                let _ = target.run_on_main_thread(move || follow(&app, open));
+                Ok(())
+            })
+            .show();
+        match shown {
+            Ok(()) => return,
+            Err(error) => tracing::warn!("notification: {error}"),
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = open;
     let _ = app.notification().builder().title(title).body(body).show();
+}
+
+#[cfg(windows)]
+fn follow(app: &AppHandle, open: Open) {
+    show_main(app);
+    match open {
+        Open::Main => {}
+        Open::Site(path) => commands::navigate_site(app, &path),
+        Open::Panel(panel) => {
+            set_mode(app, "native");
+            let _ = app.emit_to("shell", "show-panel", panel);
+        }
+    }
 }
 
 pub(crate) fn open_updates(app: &AppHandle) {
@@ -194,6 +245,10 @@ fn tray_action(app: &AppHandle, action: &str) -> Result<(), String> {
     match action {
         "hide" => {}
         "open" => show_main(app),
+        "ask" => {
+            show_main(app);
+            commands::ask(app);
+        }
         "vpn" | "torrents" => {
             show_main(app);
             set_mode(app, "native");
@@ -275,6 +330,7 @@ fn show_tray_popup(app: &AppHandle, position: tauri::PhysicalPosition<f64>) {
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Открыть VVVion Space", true, None::<&str>)?;
+    let ask = MenuItem::with_id(app, "ask", "Новый вопрос", true, None::<&str>)?;
     let torrents = MenuItem::with_id(app, "torrents", "VVVion Torrents", true, None::<&str>)?;
     let play = MenuItem::with_id(app, "media-toggle", "Пауза / воспроизведение", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "media-next", "Следующий трек", true, None::<&str>)?;
@@ -284,7 +340,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &torrents, &vpn_item, &full, &sep, &play, &next, &prev, &sep2, &quit_item])?;
+    let menu = Menu::with_items(app, &[&open, &ask, &torrents, &vpn_item, &full, &sep, &play, &next, &prev, &sep2, &quit_item])?;
     #[cfg(windows)]
     let popup_ready = build_tray_popup(app).map_err(|e| tracing::warn!("tray popup: {e}")).is_ok();
     #[cfg(not(windows))]
@@ -371,6 +427,7 @@ fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
             match nav::decide(&url) {
                 // Site and sign-in hosts stay inside the site webview. window.open
                 // during OAuth would otherwise lose the return path in an external browser.
+                NavDecision::Allow if nav::is_site_file(&url) => open_viewer(&win_app, url),
                 NavDecision::Allow => {
                     if let Some(site) = win_app.get_webview("site") {
                         let _ = site.navigate(url);
@@ -418,9 +475,9 @@ fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
                         }
                         if state.settings.lock().notify_downloads {
                             if success {
-                                notify(&dl_app, "Файл скачан", &item.file_name);
+                                notify_open(&dl_app, "Файл скачан", &item.file_name, Open::Panel("downloads"));
                             } else {
-                                notify(&dl_app, "Загрузка не удалась", &item.file_name);
+                                notify_open(&dl_app, "Загрузка не удалась", &item.file_name, Open::Panel("downloads"));
                             }
                         }
                     }
@@ -430,6 +487,46 @@ fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
                 _ => true,
             }
         })
+}
+
+/// A PDF or a picture opened "in a new tab": a window of its own with the same sign-in.
+/// It has no access to the app: no capability names it.
+fn open_viewer(app: &AppHandle, url: url::Url) {
+    static NUMBER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let app = app.clone();
+    // A window cannot be made from inside the callback of another webview.
+    tauri::async_runtime::spawn(async move {
+        let label = format!("viewer-{}", NUMBER.fetch_add(1, Ordering::SeqCst));
+        let made = tauri::WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
+            .title("Просмотр — VVVion Space")
+            .inner_size(1000.0, 780.0)
+            .on_navigation(|url| nav::is_site(url) || url.scheme() == "blob" || url.as_str() == "about:blank")
+            .build();
+        if let Err(error) = made {
+            tracing::warn!("viewer: {error}");
+        }
+    });
+}
+
+/// Started without the internet (or before it came up), the site showed an error page until
+/// someone pressed "Обновить". Try again until the first page answers.
+fn revive_site(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let mut wait = 25;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            if state.site_seen.load(Ordering::SeqCst) || state.quitting.load(Ordering::SeqCst) {
+                return;
+            }
+            let path = state.settings.lock().last_path.clone();
+            if let (Some(site), Ok(url)) = (app.get_webview("site"), format!("{}{path}", nav::SITE_ORIGIN).parse()) {
+                let _ = site.navigate(url);
+            }
+            wait = (wait * 2).min(60);
+        }
+    });
 }
 
 fn local_webview(label: &str, page: &str) -> WebviewBuilder<tauri::Wry> {
@@ -458,11 +555,11 @@ fn start_engine(app: &AppHandle) {
                     match &ev {
                         vvvion_torrent::model::EngineEvent::Completed { name, .. } => {
                             if settings.notify_on_complete {
-                                notify(&app, "Загрузка завершена", name);
+                                notify_open(&app, "Загрузка завершена", name, Open::Panel("torrents"));
                             }
                         }
                         vvvion_torrent::model::EngineEvent::Error { name, message, .. } => {
-                            notify(&app, "Ошибка торрента", &format!("{name}: {message}"));
+                            notify_open(&app, "Ошибка торрента", &format!("{name}: {message}"), Open::Panel("torrents"));
                         }
                     }
                     let _ = app.emit_to("shell", "torrent-event", &ev);
@@ -507,8 +604,12 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    use tauri_plugin_global_shortcut::{Code, ShortcutState};
+                    use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
                     if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    if shortcut.mods != Modifiers::empty() {
+                        commands::quick_ask(app);
                         return;
                     }
                     match shortcut.key {
@@ -600,6 +701,9 @@ pub fn run() {
             let compact = settings.sidebar_compact;
             let magnet_handler = settings.magnet_handler;
             let media_keys = settings.global_media_keys;
+            let quick_key = settings.quick_key.clone();
+            let autostart = settings.autostart;
+            let downloads = Downloads::open(data_dir.join("downloads.json"));
             app.manage(autoupdate::Pending::default());
             app.manage(chrome::Chrome::default());
             if vpn::recover(&data_dir).is_err() {
@@ -613,7 +717,7 @@ pub fn run() {
                 vpn_account_request: Mutex::new(vpn::account::SyncRequest::default()),
                 vpn_import: Mutex::new(None),
                 engine_error: Mutex::new(None),
-                downloads: Downloads::default(),
+                downloads,
                 pending: Mutex::new(opens),
                 shell_ready: AtomicBool::new(false),
                 mode: Mutex::new("site".into()),
@@ -621,6 +725,8 @@ pub fn run() {
                 site_theme: Mutex::new(None),
                 quitting: AtomicBool::new(false),
                 tray_hint_shown: AtomicBool::new(false),
+                site_seen: AtomicBool::new(false),
+                unread: Default::default(),
             });
 
             let window = WindowBuilder::new(app, "main")
@@ -673,6 +779,23 @@ pub fn run() {
             build_tray(&handle)?;
             start_engine(&handle);
             vpn::commands::watch(&handle);
+            taskbar::watch(&handle);
+            revive_site(&handle);
+            #[cfg(windows)]
+            if !cfg!(debug_assertions) && legacy::clean() {
+                notify(&handle, "Старая копия удалена", "На компьютере стояли две копии VVVion Space, и ярлык открывал прежнюю. Теперь осталась одна, новая.");
+            }
+            if autostart && !cfg!(debug_assertions) {
+                // The entry keeps the path of the copy that made it. Write the current one.
+                use tauri_plugin_autostart::ManagerExt;
+                if let Err(error) = app.autolaunch().enable() {
+                    tracing::warn!("autostart: {error}");
+                }
+            }
+            if let Err(error) = commands::set_quick_key(&handle, "", &quick_key) {
+                tracing::warn!("{error}");
+            }
+            autoupdate::after_start(&handle);
 
             #[cfg(windows)]
             if magnet_handler {

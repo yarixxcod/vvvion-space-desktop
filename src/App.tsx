@@ -218,7 +218,7 @@ export function App() {
           {panel === "torrents" && <TorrentsPanel incoming={incoming} onIncomingHandled={consumeIncoming} summary={summary} />}
           {panel === "vpn" && <VpnPanel incoming={vpnImport} onIncomingHandled={() => setVpnImport(0)} onStatus={onVpnStatus} onOpenServices={() => goSite("/?place=services&svc=vpn")} />}
           {panel === "downloads" && <DownloadsPanel />}
-          {panel === "settings" && <SettingsPanel updatesRequested={updatesRequested} downloadActive={!!progress && progress.phase !== "failed"} appSettings={settings} onAppSettings={setSettings} />}
+          {panel === "settings" && <SettingsPanel ready={updateReady} updatesRequested={updatesRequested} downloadActive={!!progress && progress.phase !== "failed"} appSettings={settings} onAppSettings={setSettings} />}
         </main>
       )}
       {progress && panel !== "site" && (
@@ -236,7 +236,7 @@ export function App() {
           )}
         </div>
       )}
-      {updateReady && !progress && panel !== "site" && (
+      {updateReady && !progress && panel !== "site" && panel !== "settings" && (
         <div className="update-pill" role="status">
           <span>
             Обновление {updateReady.version} скачано.

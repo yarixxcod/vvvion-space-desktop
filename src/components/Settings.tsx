@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, type AppInfo, type AppSettings, type TorrentSettings, type UpdateInfo } from "../api";
+import type { ReadyUpdate } from "../update-status";
+import { ago } from "../format";
 import { Icon } from "./Icon";
 import { toast } from "./Toasts";
 
@@ -128,7 +130,7 @@ const CATS: { id: Cat; label: string; icon: string; hint: string }[] = [
   { id: "about", label: "О приложении", icon: "info", hint: "Версия, клавиши" },
 ];
 
-export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, downloadActive }: { updatesRequested: number; downloadActive: boolean; appSettings: AppSettings | null; onAppSettings: (s: AppSettings) => void }) {
+export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, downloadActive, ready }: { ready: ReadyUpdate | null; updatesRequested: number; downloadActive: boolean; appSettings: AppSettings | null; onAppSettings: (s: AppSettings) => void }) {
   const [app, setApp] = useState<AppSettings | null>(appSettings);
   const [tor, setTor] = useState<TorrentSettings | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -142,8 +144,11 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
 
   useEffect(() => {
     void api.appSettings().then(setApp).catch(() => {});
-    void api.torrentSettings().then(setTor).catch(() => {});
+    let timer = 0;
+    const loadTor = () => void api.torrentSettings().then(setTor).catch(() => { timer = window.setTimeout(loadTor, 2000); });
+    loadTor();
     void api.appInfo().then(setInfo).catch(() => {});
+    return () => window.clearTimeout(timer);
   }, []);
 
   const saveApp = (patch: Partial<AppSettings>) => {
@@ -153,7 +158,11 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
     api
       .setAppSettings(next)
       .then((s) => (setApp(s), onAppSettings(s)))
-      .catch((e) => toast(String(e)));
+      .catch((e) => {
+        toast(String(e));
+        // The app may have refused a part of it: show what is really saved.
+        void api.appSettings().then((s) => (setApp(s), onAppSettings(s))).catch(() => {});
+      });
   };
   const saveTor = (patch: Partial<TorrentSettings>) => {
     if (!tor) return;
@@ -179,6 +188,17 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
     e.preventDefault();
     setCat(CATS[n].id);
     tabs.current[n]?.focus();
+  };
+
+  const offered: ReadyUpdate | null = ready ?? update ?? null;
+  const check = () => {
+    setChecking(true);
+    api
+      .checkUpdate()
+      .then(setUpdate)
+      .then(() => api.appInfo().then(setInfo))
+      .catch((e) => toast(String(e)))
+      .finally(() => setChecking(false));
   };
 
   const restartBanner = restart && (
@@ -290,6 +310,17 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                   )}
                 </Item>
               </Group>
+              <Group title="Быстрый доступ">
+                <Item icon="keyboard" label="Новый вопрос из любой программы" hint="Сочетание открывает VVVion Space с пустым чатом. Повторное нажатие сворачивает окно">
+                  {(ids) => (
+                    <select className="m3-select" value={app.quickKey} aria-labelledby={ids.label} aria-describedby={ids.hint} onChange={(e) => saveApp({ quickKey: e.target.value })}>
+                      <option value="">Выключено</option>
+                      {["Ctrl+Alt+Space", "Ctrl+Shift+Space", "Alt+Shift+V"].map((key) => <option key={key} value={key}>{key.replace("Space", "Пробел").replace(/\+/g, " + ")}</option>)}
+                    </select>
+                  )}
+                </Item>
+                <ToggleItem icon="downloads" label="Ход загрузки на панели задач" hint="Полоса на кнопке приложения, пока скачиваются торренты или обновление" checked={app.taskbarProgress} onChange={(v) => saveApp({ taskbarProgress: v })} />
+              </Group>
               <Group title="Запуск">
                 <ToggleItem icon="power" label="Запускать вместе с Windows" hint="Запуск свёрнутым в трей" checked={app.autostart} onChange={(v) => saveApp({ autostart: v })} />
                 <ToggleItem icon="window" label="Всегда запускать свёрнутым" hint="Окно откроется по значку в трее" checked={app.startMinimized} onChange={(v) => saveApp({ startMinimized: v })} />
@@ -316,46 +347,63 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
             </>
           )}
 
+          {(cat === "torrents" || cat === "network") && !tor && (
+            <div className="empty">
+              <Icon name="torrent" size={36} />
+              <p>Торрент-движок ещё запускается. Откройте раздел через несколько секунд.</p>
+            </div>
+          )}
+
           {cat === "updates" && (
-            <Group title="Обновления" note="Версии публикуются на vvvion.space. Перед установкой проверяется подпись файла.">
-              {app && (
-                <ToggleItem
-                  icon="reload"
-                  label="Автоматические обновления"
-                  hint="Проверка при запуске и каждые 4 часа; обновление скачивается, проверяется подписью и ставится само, когда приложение свёрнуто и свободно"
-                  checked={app.checkUpdates}
-                  onChange={(v) => saveApp({ checkUpdates: v })}
-                />
+            <>
+              {info?.updateFailed && (
+                <div className="banner warn" role="status">
+                  <Icon name="warn" size={18} />
+                  <span>
+                    Версия {info.updateFailed} скачивалась, но не установилась. Обычно это значит, что в окне Windows «Разрешить изменения?» нажали «Нет». Попробуйте ещё раз и нажмите «Да».
+                  </span>
+                </div>
               )}
-              <Item
-                icon="info"
-                label={`Версия ${info?.version ?? "…"}`}
-                hint={update === undefined ? "Нажмите, чтобы проверить сейчас" : update ? `Доступна версия ${update.version}` : "Доступных обновлений нет"}
-              >
-                {() =>
-                  update ? (
-                    <button className="m3-btn filled" disabled={downloadActive} onClick={() => void api.installUpdate().catch((e) => toast(String(e)))}>
-                      Установить и перезапустить
-                    </button>
-                  ) : (
-                    <button
-                      className="m3-btn tonal"
-                      disabled={checking}
-                      onClick={() => {
-                        setChecking(true);
-                        api
-                          .checkUpdate()
-                          .then(setUpdate)
-                          .catch((e) => toast(String(e)))
-                          .finally(() => setChecking(false));
-                      }}
-                    >
-                      {checking ? "Проверка…" : "Проверить сейчас"}
-                    </button>
-                  )
-                }
-              </Item>
-            </Group>
+              <section className="m3-group">
+                <div className="m3-card update-card">
+                  <div className="update-head">
+                    <span className={`update-mark${offered ? " new" : ""}`} aria-hidden="true"><Icon name={offered ? "downloads" : "check"} size={24} /></span>
+                    <div className="grow" role="status">
+                      <strong>{offered ? `Доступна версия ${offered.version}` : checking ? "Проверяем…" : "У вас последняя версия"}</strong>
+                      <span className="muted small">
+                        Сейчас установлена {info?.version ?? "…"}
+                        {info?.updateCheckedAt ? ` · проверено ${ago(info.updateCheckedAt)}` : ""}
+                      </span>
+                    </div>
+                    {offered ? (
+                      <button className="m3-btn filled" disabled={downloadActive} onClick={() => void api.installUpdate().catch((e) => toast(String(e)))}>
+                        {downloadActive ? "Скачивается…" : ready ? "Перезапустить и обновить" : "Скачать и обновить"}
+                      </button>
+                    ) : (
+                      <button className="m3-btn tonal" disabled={checking} onClick={check}>Проверить</button>
+                    )}
+                  </div>
+                  {offered?.notes?.trim() && (
+                    <div className="update-notes">
+                      <h3>Что нового</h3>
+                      <p>{offered.notes.trim()}</p>
+                    </div>
+                  )}
+                </div>
+                <p className="m3-note">Новые версии появляются в релизах GitHub, приложение получает их через vvvion.space. Перед установкой проверяется подпись файла.</p>
+              </section>
+              {app && (
+                <Group>
+                  <ToggleItem
+                    icon="reload"
+                    label="Обновлять автоматически"
+                    hint="Проверка при запуске и каждый час. Установка — когда окно свёрнуто, музыка не играет и ничего не скачивается"
+                    checked={app.checkUpdates}
+                    onChange={(v) => saveApp({ checkUpdates: v })}
+                  />
+                </Group>
+              )}
+            </>
           )}
 
           {cat === "torrents" && tor && (
@@ -446,11 +494,13 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
             <>
               <Group title="VVVion Space Desktop">
                 <Item icon="info" label={`Версия ${info?.version ?? "…"}`} hint={`Сайт ${info?.site ?? "…"}`} />
+                <Item icon="window" label="Программа" hint={info?.exe ?? "…"} mono />
                 <Item icon="folder" label="Данные приложения" hint={info?.dataDir ?? "…"} mono />
               </Group>
               <Group title="Горячие клавиши">
                 <dl className="m3-keys">
                   {[
+                    ...(app?.quickKey ? [[app.quickKey.replace("Space", "Пробел"), "Новый вопрос из любой программы"]] : []),
                     ["Ctrl+1…8", "Разделы сайта"],
                     ["Ctrl+T", "VVVion Torrents"],
                     ["Ctrl+Shift+V", "Connect"],

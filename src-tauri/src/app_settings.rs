@@ -22,7 +22,7 @@ pub struct AppSettings {
     /// the window is not focused. Off by default: WebView2 already reacts to media
     /// keys through the system media overlay, and two handlers would double-toggle.
     pub global_media_keys: bool,
-    /// Check vvvion.space for updates and install them automatically.
+    /// Check vvvion.space for updates (published on GitHub) and install them automatically.
     pub check_updates: bool,
     /// Folder for files downloaded from the site (Диск, attachments, music…).
     pub downloads_dir: PathBuf,
@@ -31,7 +31,14 @@ pub struct AppSettings {
     /// Last site path, restored on start.
     pub last_path: String,
     pub sidebar_compact: bool,
+    /// Global shortcut that opens a new question from any program. Empty = off.
+    pub quick_key: String,
+    /// Download progress on the taskbar button.
+    pub taskbar_progress: bool,
 }
+
+/// The offered shortcuts; anything else from the settings file is ignored.
+pub const QUICK_KEYS: &[&str] = &["Ctrl+Alt+Space", "Ctrl+Shift+Space", "Alt+Shift+V"];
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -48,6 +55,8 @@ impl Default for AppSettings {
             notify_downloads: true,
             last_path: "/".into(),
             sidebar_compact: false,
+            quick_key: QUICK_KEYS[0].into(),
+            taskbar_progress: true,
         }
     }
 }
@@ -60,6 +69,9 @@ impl AppSettings {
         self.zoom = self.zoom.clamp(0.5, 2.0);
         if !matches!(self.theme.as_str(), "system" | "dark" | "light") {
             self.theme = "system".into();
+        }
+        if !self.quick_key.is_empty() && !QUICK_KEYS.contains(&self.quick_key.as_str()) {
+            self.quick_key = QUICK_KEYS[0].into();
         }
         self.last_path = crate::nav::safe_site_path(&self.last_path).unwrap_or_else(|| "/".into());
         self
@@ -79,5 +91,22 @@ impl AppSettings {
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(tmp, dir.join("settings.json"))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_of_an_older_version_keep_working() {
+        let old: AppSettings = serde_json::from_str(r#"{"closeToTray":false,"zoom":1.2}"#).unwrap();
+        let old = old.normalized();
+        assert!(!old.close_to_tray && old.taskbar_progress);
+        assert_eq!(old.quick_key, QUICK_KEYS[0]);
+        let off = AppSettings { quick_key: String::new(), ..Default::default() }.normalized();
+        assert_eq!(off.quick_key, "", "switched off stays off");
+        let odd = AppSettings { quick_key: "Win+L".into(), ..Default::default() }.normalized();
+        assert_eq!(odd.quick_key, QUICK_KEYS[0]);
     }
 }

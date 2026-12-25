@@ -54,7 +54,16 @@ pub(crate) enum SiteAction {
         body: String,
         #[serde(default, rename = "onlyWhenBackground")]
         only_when_background: bool,
+        /// Site path to open when the notification is clicked.
+        #[serde(default)]
+        url: String,
     },
+    /// The page has started: the site is reachable.
+    Ready,
+    /// Unread messages, shown on the taskbar button.
+    Badge { count: u32 },
+    /// «Проверить обновления» in the account settings of the site.
+    CheckUpdates,
     /// The site hands a magnet link to VVVion Torrents (opens the preview dialog only).
     Magnet { uri: String },
     VpnAccount { challenge: String, response: crate::vpn::account::Response },
@@ -199,7 +208,10 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
             let _ = app.emit_to("shell", "media-state", &m);
             let _ = app.emit_to("tray", "media-state", &m);
         }
-        SiteAction::Notify { id, title, body, only_when_background } => {
+        SiteAction::Ready => state.site_seen.store(true, Ordering::SeqCst),
+        SiteAction::Badge { count } => crate::taskbar::set_badge(&app, count.min(100_000)),
+        SiteAction::CheckUpdates => crate::open_updates(&app),
+        SiteAction::Notify { id, title, body, only_when_background, url } => {
             let title = clip(title.trim(), 80);
             if title.is_empty() {
                 return Err("пустой заголовок".into());
@@ -219,7 +231,8 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
             if !notify_allowed() {
                 return Err("слишком много уведомлений".into());
             }
-            crate::notify(&app, &title, &clip(body.trim(), 180));
+            let open = nav::safe_site_path(&url).map_or(crate::Open::Main, crate::Open::Site);
+            crate::notify_open(&app, &title, &clip(body.trim(), 180), open);
         }
         SiteAction::VpnAccount { challenge, response } => {
             crate::vpn::account::receive(&app, &webview, challenge, response).await?;
@@ -250,6 +263,11 @@ pub struct AppInfo {
     pub site: String,
     pub data_dir: PathBuf,
     pub platform: String,
+    pub exe: PathBuf,
+    /// Seconds since 1970 of the last answer about updates.
+    pub update_checked_at: Option<i64>,
+    /// A version whose installation did not go through.
+    pub update_failed: Option<String>,
 }
 
 #[tauri::command]
@@ -275,6 +293,9 @@ pub fn app_info(app: AppHandle, webview: Webview) -> CmdResult<AppInfo> {
         site: nav::SITE_ORIGIN.into(),
         data_dir: app.state::<AppState>().data_dir.clone(),
         platform: std::env::consts::OS.into(),
+        exe: std::env::current_exe().unwrap_or_default(),
+        update_checked_at: crate::autoupdate::checked_at(&app),
+        update_failed: crate::autoupdate::failed(&app),
     })
 }
 
@@ -315,6 +336,13 @@ pub fn app_settings_set(app: AppHandle, webview: Webview, settings: AppSettings)
     if old.global_media_keys != new.global_media_keys {
         set_global_media_keys(&app, new.global_media_keys);
     }
+    if old.quick_key != new.quick_key {
+        if let Err(error) = set_quick_key(&app, &old.quick_key, &new.quick_key) {
+            state.settings.lock().quick_key = String::new();
+            state.save_settings();
+            return Err(error);
+        }
+    }
     #[cfg(windows)]
     if !old.magnet_handler && new.magnet_handler {
         use tauri_plugin_deep_link::DeepLinkExt;
@@ -345,6 +373,55 @@ pub fn set_global_media_keys(app: &AppHandle, on: bool) {
     }
 }
 
+/// The offered shortcuts for a new question.
+fn quick_shortcut(name: &str) -> Option<tauri_plugin_global_shortcut::Shortcut> {
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+    let (modifiers, key) = match name {
+        "Ctrl+Alt+Space" => (Modifiers::CONTROL | Modifiers::ALT, Code::Space),
+        "Ctrl+Shift+Space" => (Modifiers::CONTROL | Modifiers::SHIFT, Code::Space),
+        "Alt+Shift+V" => (Modifiers::ALT | Modifiers::SHIFT, Code::KeyV),
+        _ => return None,
+    };
+    Some(Shortcut::new(Some(modifiers), key))
+}
+
+pub fn set_quick_key(app: &AppHandle, old: &str, new: &str) -> CmdResult<()> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    if let Some(shortcut) = quick_shortcut(old) {
+        let _ = app.global_shortcut().unregister(shortcut);
+    }
+    let Some(shortcut) = quick_shortcut(new) else { return Ok(()) };
+    app.global_shortcut().register(shortcut).map_err(|error| {
+        tracing::warn!("quick key {new}: {error}");
+        format!("Сочетание {new} занято другой программой. Выберите другое.")
+    })
+}
+
+/// The shortcut from any program: a new question, or hide the window if it is already in front.
+pub fn quick_ask(app: &AppHandle) {
+    let Some(window) = app.get_window("main") else { return };
+    let front = window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
+    if front {
+        let _ = window.minimize();
+        return;
+    }
+    crate::show_main(app);
+    ask(app);
+}
+
+/// Opens an empty chat with the cursor in the question field.
+pub fn ask(app: &AppHandle) {
+    set_mode(app, "site");
+    let Some(site) = app.get_webview("site") else { return };
+    if site.url().is_ok_and(|url| nav::is_site(&url)) {
+        // A site that does not know the event yet simply opens the main page.
+        let _ = site.eval("(function(){try{if(typeof window.__vvvionNavigate==='function')window.__vvvionNavigate('/');else location.assign('/');setTimeout(function(){window.dispatchEvent(new Event('vv-desktop-ask'))},120)}catch(e){location.assign('/')}})()");
+    } else {
+        navigate_site(app, "/");
+    }
+    let _ = site.set_focus();
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
@@ -354,15 +431,17 @@ pub struct UpdateInfo {
 }
 
 pub async fn check_update_inner(app: &AppHandle) -> anyhow::Result<Option<UpdateInfo>> {
-    use tauri_plugin_updater::UpdaterExt;
-    let update = app.updater()?.check().await?;
+    let update = crate::autoupdate::look(app).await?;
     Ok(update.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) }))
 }
 
 #[tauri::command]
 pub async fn app_check_update(app: AppHandle, webview: Webview) -> CmdResult<Option<UpdateInfo>> {
     shell_only(&webview)?;
-    check_update_inner(&app).await.map_err(|e| format!("Не удалось проверить обновления: {e:#}"))
+    check_update_inner(&app).await.map_err(|e| {
+        tracing::warn!("update check: {e:#}");
+        "Не удалось проверить обновления. Проверьте интернет и попробуйте ещё раз.".to_string()
+    })
 }
 
 /// "Перезапустить и обновить": installs the already downloaded update, or checks,
@@ -371,7 +450,7 @@ pub async fn app_check_update(app: AppHandle, webview: Webview) -> CmdResult<Opt
 pub async fn app_install_update(app: AppHandle, webview: Webview) -> CmdResult<()> {
     shell_only(&webview)?;
     if !crate::autoupdate::check_and_download(&app).await.map_err(err)? {
-        return Err("обновлений нет".into());
+        return Err("У вас уже последняя версия".into());
     }
     crate::autoupdate::install_now(&app).await.map_err(err)
 }

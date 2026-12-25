@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, on, type UpdateInfo, type UpdateProgress } from "./api";
 
+export type ReadyUpdate = Pick<UpdateInfo, "version" | "notes">;
+
 export function useUpdateStatus() {
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
-  const [ready, setReady] = useState<Pick<UpdateInfo, "version"> | null>(null);
+  const [ready, setReady] = useState<ReadyUpdate | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -14,7 +16,7 @@ export function useUpdateStatus() {
         sawProgress = true;
         if (active) setProgress(value);
       }),
-      on<Pick<UpdateInfo, "version">>("update-ready", (value) => {
+      on<ReadyUpdate>("update-ready", (value) => {
         sawReady = true;
         if (active) setReady(value);
       }),

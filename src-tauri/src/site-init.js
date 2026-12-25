@@ -16,7 +16,7 @@
 
   // Public, versioned API for the site (see docs/SITE-BRIDGE-RU.md). Every method is
   // fire-and-forget and returns a Promise<boolean> (true = accepted by the app).
-  var FEATURES = ["notify", "torrent", "media", "downloads", "shortcuts", "vpn"];
+  var FEATURES = ["notify", "torrent", "media", "downloads", "shortcuts", "vpn", "notifyUrl", "badge", "ask", "checkUpdates"];
   function call(action) {
     try {
       var ipc = window.__TAURI_INTERNALS__;
@@ -37,8 +37,14 @@
         has: function (f) { return FEATURES.indexOf(f) !== -1; },
         notify: function (p) {
           if (!p || typeof p.title !== "string") return Promise.resolve(false);
-          return call({ type: "notify", id: str(p.id, 80), title: str(p.title, 80), body: str(p.body, 180), onlyWhenBackground: p.onlyWhenBackground !== false });
+          return call({ type: "notify", id: str(p.id, 80), title: str(p.title, 80), body: str(p.body, 180), onlyWhenBackground: p.onlyWhenBackground !== false, url: str(p.url, 300) });
         },
+        // Unread messages on the taskbar button; 0 removes the counter.
+        badge: function (n) {
+          var count = Math.floor(Number(n));
+          return call({ type: "badge", count: count > 0 ? Math.min(count, 100000) : 0 });
+        },
+        checkUpdates: function () { return call({ type: "checkUpdates" }); },
         importVpn: function (url, name) {
           if (typeof url !== "string" || url.length > 200) return Promise.resolve(false);
           return call({ type: "vpnImport", url: url, name: str(name, 100) });
@@ -51,6 +57,8 @@
       enumerable: false,
     });
   } catch (e) {}
+  // Tells the app that the site answers, so it stops retrying the first page.
+  send({ type: "ready" });
   try { window.dispatchEvent(new Event("vvvion-desktop-ready")); } catch (e) {}
   document.addEventListener("DOMContentLoaded", function () {
     var root = document.documentElement;

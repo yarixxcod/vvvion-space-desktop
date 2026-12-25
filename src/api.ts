@@ -117,6 +117,9 @@ export interface AppSettings {
   notifyDownloads: boolean;
   lastPath: string;
   sidebarCompact: boolean;
+  /** Global shortcut for a new question; "" is off. */
+  quickKey: string;
+  taskbarProgress: boolean;
 }
 
 export interface HistoryEntry {
@@ -165,6 +168,9 @@ export interface AppInfo {
   site: string;
   dataDir: string;
   platform: string;
+  exe: string;
+  updateCheckedAt: number | null;
+  updateFailed: string | null;
 }
 
 export type VpnAccountState = "loading" | "ready" | "empty" | "guest" | "unavailable" | "blocked" | "expired" | "exhausted";

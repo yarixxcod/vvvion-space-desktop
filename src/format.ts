@@ -39,3 +39,23 @@ export const STATUS_LABEL: Record<string, string> = {
   completed: "Завершено",
   error: "Ошибка",
 };
+
+/** «только что», «25 мин назад», «сегодня в 14:05», «24.12 в 09:00». */
+export function ago(seconds: number, now = Date.now()): string {
+  const minutes = Math.floor((now / 1000 - seconds) / 60);
+  if (minutes < 1) return "только что";
+  if (minutes < 60) return `${minutes} мин назад`;
+  const at = new Date(seconds * 1000), time = at.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+  return `${day(seconds, now) === "Сегодня" ? "сегодня" : at.toLocaleDateString("ru", { day: "2-digit", month: "2-digit" })} в ${time}`;
+}
+
+/** The heading a file belongs under. */
+export function day(seconds: number, now = Date.now()): string {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const at = seconds * 1000;
+  if (at >= start.getTime()) return "Сегодня";
+  start.setDate(start.getDate() - 1);
+  if (at >= start.getTime()) return "Вчера";
+  return new Date(at).toLocaleDateString("ru", { day: "numeric", month: "long", year: "numeric" });
+}
