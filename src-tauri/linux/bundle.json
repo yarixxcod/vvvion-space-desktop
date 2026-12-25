@@ -13,12 +13,14 @@
     "linux": {
       "deb": {
         "section": "net",
+        "desktopTemplate": "linux/app.desktop",
         "depends": ["pkexec | policykit-1", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"],
         "recommends": ["gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "xdg-utils"],
         "files": { "/usr/share/polkit-1/actions/space.vvvion.desktop.policy": "linux/space.vvvion.desktop.policy" }
       },
       "rpm": {
         "depends": ["polkit"],
+        "desktopTemplate": "linux/app.desktop",
         "recommends": ["gstreamer1-plugins-good", "gstreamer1-plugins-bad-free", "gstreamer1-plugin-libav", "xdg-utils"],
         "files": { "/usr/share/polkit-1/actions/space.vvvion.desktop.policy": "linux/space.vvvion.desktop.policy" }
       }

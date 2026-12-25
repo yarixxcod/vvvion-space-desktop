@@ -171,7 +171,12 @@ fn parse_vpn_import(url: &Url) -> Option<VpnImport> {
 pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
     let mut out = Vec::new();
     for a in args.into_iter().skip(1) {
-        let a = a.trim().trim_matches('"').to_string();
+        let mut a = a.trim().trim_matches('"').to_string();
+        // The Linux desktop names a file by its address.
+        if a.starts_with("file:///") {
+            let Some(path) = Url::parse(&a).ok().and_then(|url| url.to_file_path().ok()) else { continue };
+            a = path.to_string_lossy().into_owned();
+        }
         if a.is_empty() || a.starts_with("--") {
             continue;
         }
@@ -293,6 +298,13 @@ mod tests {
         assert_eq!(safe_site_path("/api?x=1"), None);
         assert_eq!(safe_site_path("/c/%2e%2e/api/auth/sign-out"), None);
         assert_eq!(safe_site_path("/x\"onload"), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_file_opened_from_a_linux_folder() {
+        let opened = parse_args(vec!["app".into(), "file:///home/me/%D0%BC%D0%BE%D0%B9%20%D1%84%D0%B0%D0%B9%D0%BB.torrent".into(), "file:///home/me/photo.png".into()]);
+        assert_eq!(opened, vec![OpenRequest::TorrentFile("/home/me/мой файл.torrent".into())]);
     }
 
     #[test]

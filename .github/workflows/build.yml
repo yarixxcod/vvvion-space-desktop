@@ -210,7 +210,7 @@ jobs:
       - name: System libraries for Tauri
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev rpm xvfb openbox xdotool imagemagick dbus-x11
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev rpm xvfb openbox xdotool imagemagick dbus-x11 desktop-file-utils
       - run: npm ci
       - name: Fetch verified sing-box
         run: node scripts/fetch-sing-box.mjs
@@ -249,7 +249,9 @@ jobs:
           sudo apt-get install -y ./packages/*.deb
           dpkg -c packages/*.deb | grep -E 'vpn/|polkit|bin/|desktop$'
           cat /usr/share/applications/*VVVion*.desktop
-          pkaction --action-id space.vvvion.desktop.tun --verbose
+          # pkaction prints the action and still ends with 1 on this system.
+          (pkaction --action-id space.vvvion.desktop.tun --verbose || true) | grep "vpn/vvvion-vpn-helper"
+          desktop-file-validate /usr/share/applications/*VVVion*.desktop
           rpm -qpl packages/*.rpm | head -30
           rpm -qp --requires packages/*.rpm
       - name: TUN helper of the package

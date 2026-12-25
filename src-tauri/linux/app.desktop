@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=AI chats, music, files and VPN
+GenericName[ru]=ИИ-чаты, музыка, файлы и VPN
+Exec={{exec}} %U
+Icon={{icon}}
+StartupWMClass={{exec}}
+Categories=Network;InstantMessaging;
+Terminal=false
+{{#if mime_type}}
+MimeType={{mime_type}}
+{{/if}}
