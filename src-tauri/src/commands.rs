@@ -187,10 +187,11 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
         }
         SiteAction::Appearance { theme } => {
             if matches!(theme.as_str(), "light" | "dark") {
-                let mut current = state.site_theme.lock();
-                if current.as_ref() != Some(&theme) {
-                    *current = Some(theme.clone());
+                let changed = state.site_theme.lock().replace(theme.clone()).as_ref() != Some(&theme);
+                if changed {
                     let _ = app.emit_to("shell", "site-theme", theme);
+                    // The title bar follows the site together with the panels.
+                    crate::chrome::broadcast(&app);
                 }
             }
         }

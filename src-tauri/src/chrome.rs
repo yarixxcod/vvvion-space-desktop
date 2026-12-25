@@ -31,7 +31,12 @@ pub struct WindowInfo {
 }
 
 pub fn info(app: &AppHandle) -> WindowInfo {
-    let theme = app.state::<AppState>().settings.lock().theme.clone();
+    let state = app.state::<AppState>();
+    let mut theme = state.settings.lock().theme.clone();
+    if theme == "system" {
+        // "Как на сайте": the colors of the system only until the site has told its own.
+        theme = state.site_theme.lock().clone().unwrap_or(theme);
+    }
     match app.get_window("main") {
         Some(w) => WindowInfo {
             maximized: w.is_maximized().unwrap_or(false),

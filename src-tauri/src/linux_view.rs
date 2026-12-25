@@ -1,6 +1,6 @@
 //! The window on Linux. GTK packs the webviews of one window into a column and ignores
 //! their coordinates, so they are moved into an overlay: the site below, the shell and the
-//! title bar above it. Margins keep every part in its place, GTK follows the window size.
+//! title bar above it. GTK asks where each part goes, the answer is the same as on Windows.
 
 use gtk::gdk::{self, WindowEdge};
 use gtk::glib::Propagation;
@@ -24,20 +24,13 @@ pub struct Shape {
     pub top: i32,
 }
 
-/// Left and top margins, then a fixed width and height; None takes all the space there is.
-#[derive(Debug, PartialEq)]
-struct Place {
-    left: i32,
-    top: i32,
-    width: Option<i32>,
-    height: Option<i32>,
-}
-
-fn place(part: &str, shape: Shape) -> Place {
+/// Left, top, width and height of a part in a window of the given size.
+fn place(part: &str, shape: Shape, width: i32, height: i32) -> (i32, i32, i32, i32) {
+    let below = (height - shape.top).max(1);
     match part {
-        "titlebar" => Place { left: 0, top: 0, width: None, height: Some(shape.top) },
-        "shell" => Place { left: 0, top: shape.top, width: (!shape.native).then_some(shape.sidebar), height: None },
-        _ => Place { left: shape.sidebar, top: shape.top, width: None, height: None },
+        "titlebar" => (0, 0, width.max(1), shape.top.max(1)),
+        "shell" => (0, shape.top, if shape.native { width } else { shape.sidebar }.max(1), below),
+        _ => (shape.sidebar, shape.top, (width - shape.sidebar).max(1), below),
     }
 }
 
@@ -55,20 +48,24 @@ thread_local! {
 }
 
 fn arrange() {
-    let (parts, shape, video) = VIEW.with_borrow(|view| (view.parts.clone(), view.shape, view.video));
+    let (overlay, parts, shape, video) = VIEW.with_borrow(|view| (view.overlay.clone(), view.parts.clone(), view.shape, view.video));
     for (name, part) in parts {
-        if video && name != "site" {
-            part.hide();
-            continue;
-        }
-        let at = if video { Place { left: 0, top: 0, width: None, height: None } } else { place(name, shape) };
-        part.set_margin_start(at.left);
-        part.set_margin_top(at.top);
-        part.set_halign(if at.width.is_some() { gtk::Align::Start } else { gtk::Align::Fill });
-        part.set_valign(if at.height.is_some() { gtk::Align::Start } else { gtk::Align::Fill });
-        part.set_size_request(at.width.unwrap_or(-1), at.height.unwrap_or(-1));
-        part.set_visible(at.height != Some(0));
+        part.set_visible(name == "site" || !video && (name != "titlebar" || shape.top > 0));
     }
+    if let Some(overlay) = overlay {
+        overlay.queue_resize();
+    }
+}
+
+/// GTK asks for the place of every part each time the window changes its size.
+fn rectangle(overlay: &gtk::Overlay, child: &gtk::Widget) -> Option<gdk::Rectangle> {
+    let (width, height) = (overlay.allocated_width(), overlay.allocated_height());
+    VIEW.with(|view| {
+        let view = view.try_borrow().ok()?;
+        let (name, _) = view.parts.iter().find(|(_, part)| part.upcast_ref::<gtk::Widget>() == child)?;
+        let (x, y, w, h) = if view.video { (0, 0, width.max(1), height.max(1)) } else { place(name, view.shape, width, height) };
+        Some(gdk::Rectangle::new(x, y, w, h))
+    })
 }
 
 /// May be called from any thread.
@@ -94,6 +91,7 @@ pub fn stack(window: &Window, parts: [(&'static str, &Webview); 3], shape: Shape
     let overlay = gtk::Overlay::new();
     // An empty base: the overlay takes its size from the window, not from a page.
     overlay.add(&gtk::Box::new(gtk::Orientation::Vertical, 0));
+    overlay.connect_get_child_position(rectangle);
     column.pack_start(&overlay, true, true, 0);
     VIEW.with_borrow_mut(|view| {
         view.overlay = Some(overlay);
@@ -270,13 +268,15 @@ mod tests {
     #[test]
     fn parts_have_the_same_places_as_on_windows() {
         let shape = Shape { native: false, sidebar: 76, top: 32 };
-        assert_eq!(place("titlebar", shape), Place { left: 0, top: 0, width: None, height: Some(32) });
-        assert_eq!(place("shell", shape), Place { left: 0, top: 32, width: Some(76), height: None });
-        assert_eq!(place("site", shape), Place { left: 76, top: 32, width: None, height: None });
+        let at = |part, shape| place(part, shape, 1000, 700);
+        assert_eq!(at("titlebar", shape), (0, 0, 1000, 32));
+        assert_eq!(at("shell", shape), (0, 32, 76, 668));
+        assert_eq!(at("site", shape), (76, 32, 924, 668));
         let panel = Shape { native: true, ..shape };
-        assert_eq!(place("shell", panel).width, None, "a panel covers the site");
-        assert_eq!(place("site", panel), place("site", shape), "the site stays, music plays on");
-        assert_eq!(place("titlebar", Shape { top: 0, ..shape }).height, Some(0));
+        assert_eq!(at("shell", panel), (0, 32, 1000, 668), "a panel covers the site");
+        assert_eq!(at("site", panel), at("site", shape), "the site stays, music plays on");
+        assert_eq!(at("site", Shape { top: 0, ..shape }), (76, 0, 924, 700), "full screen");
+        assert_eq!(place("site", shape, 0, 0), (76, 32, 1, 1), "never a negative size");
     }
 
     #[test]

@@ -19,12 +19,12 @@ kill -0 "$app"
 xdotool search --name "VVVion Space" || true
 shot site
 # The gear and the shield of the sidebar: panels of the app cover the site.
-xdotool mousemove 38 "${CONNECT_Y:-590}" click 1; sleep 4; shot connect
-xdotool mousemove 38 "${SETTINGS_Y:-690}" click 1; sleep 4; shot settings
+xdotool mousemove 38 500 click 1; sleep 4; shot connect
+xdotool mousemove 38 585 click 1; sleep 4; shot settings
 kill -0 "$app"
 # A second start hands over to the first one.
 timeout 20 vvvion-space-desktop "vvvion://open/c/apps" || true
-sleep 6
+sleep 12
 kill -0 "$app"
 shot apps
 kill "$app"
