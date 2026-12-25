@@ -7,15 +7,18 @@ use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Manager};
 use vvvion_torrent::model::TorrentStatus;
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const SIDE: u32 = 32;
 
 /// 3 x 5 digits, one row per 3 bits. The last one is a plus sign.
+#[cfg_attr(not(windows), allow(dead_code))]
 const GLYPHS: [u16; 11] = [
     0b111_101_101_101_111, 0b010_110_010_010_111, 0b111_001_111_100_111, 0b111_001_111_001_111, 0b101_101_111_001_001, 0b111_100_111_001_111,
     0b111_100_111_101_111, 0b111_001_010_010_010, 0b111_101_111_101_111, 0b111_101_111_001_111, 0b000_010_111_010_000,
 ];
 
 /// A red circle with a number, as RGBA pixels. Windows shows it at 16 px, so the digits are big.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn badge(count: u32) -> Vec<u8> {
     let side = SIDE as i32;
     let digits: Vec<usize> = match count {
@@ -44,11 +47,11 @@ pub fn badge(count: u32) -> Vec<u8> {
 }
 
 pub fn set_badge(app: &AppHandle, count: u32) {
-    if app.state::<AppState>().unread.swap(count, Ordering::SeqCst) == count {
-        return;
-    }
+    let changed = app.state::<AppState>().unread.swap(count, Ordering::SeqCst) != count;
+    #[cfg(not(windows))]
+    let _ = changed;
     #[cfg(windows)]
-    if let Some(window) = app.get_window("main") {
+    if let Some(window) = app.get_window("main").filter(|_| changed) {
         let icon = (count > 0).then(|| tauri::image::Image::new_owned(badge(count), SIDE, SIDE));
         let _ = window.set_overlay_icon(icon);
     }
