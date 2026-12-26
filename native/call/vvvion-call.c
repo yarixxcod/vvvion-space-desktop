@@ -306,6 +306,13 @@ static void drop_lens(void)
   gst_bin_remove(GST_BIN(pipe_), lens);
   lens = NULL;
 }
+static gint lens_out, pen_in, pen_out; /* for the test only */
+static GstPadProbeReturn count(GstPad *pad, GstPadProbeInfo *info, gpointer into)
+{
+  (void)pad; (void)info;
+  g_atomic_int_inc((gint *)into);
+  return GST_PAD_PROBE_OK;
+}
 static gboolean lens_lit(gpointer nothing)
 {
   (void)nothing;
@@ -314,6 +321,18 @@ static gboolean lens_lit(gpointer nothing)
   if (lens_wait) { g_source_remove(lens_wait); lens_wait = 0; }
   g_autoptr(GstElement) eye = gst_bin_get_by_name(GST_BIN(pipe_), "eye");
   g_object_set(eye, "active-pad", lens_pad, NULL);
+  if (testing) {
+    g_autoptr(GstPad) now = NULL;
+    g_autoptr(GstCaps) caps = gst_pad_get_current_caps(lens_pad);
+    g_autofree char *text = caps ? gst_caps_to_string(caps) : NULL;
+    g_object_get(eye, "active-pad", &now, NULL);
+    g_printerr("lens %s of %s: %s\n", GST_PAD_NAME(now), GST_PAD_NAME(lens_pad), text ? text : "no caps");
+    g_autoptr(GstElement) pen = gst_bin_get_by_name(GST_BIN(pipe_), "pen");
+    g_autoptr(GstPad) in = gst_element_get_static_pad(pen, "sink"), out = gst_element_get_static_pad(pen, "src");
+    gst_pad_add_probe(in, GST_PAD_PROBE_TYPE_BUFFER, count, &pen_in, NULL);
+    gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, count, &pen_out, NULL);
+    gst_pad_add_probe(lens_pad, GST_PAD_PROBE_TYPE_BUFFER, count, &lens_out, NULL);
+  }
   say_camera(TRUE);
   return G_SOURCE_REMOVE;
 }
@@ -341,8 +360,8 @@ static void light(gboolean screen)
   drop_lens();
   if (!pipe_) { say_error("Звонок ещё не начался"); return; }
   if (screen && !testing && (g_getenv("WAYLAND_DISPLAY") || !has("ximagesrc"))) { say_error("Показ экрана работает только в сеансе X11"); return; }
-  g_autofree char *text = g_strdup_printf("%s ! videoconvert ! videoscale add-borders=true ! videorate drop-only=true ! video/x-raw,format=I420,width=%d,height=%d,pixel-aspect-ratio=1/1,framerate=[1/1,%d/1] ! queue max-size-buffers=2 leaky=downstream",
-    testing ? "videotestsrc is-live=true pattern=ball ! video/x-raw,framerate=15/1" : screen ? "ximagesrc use-damage=false ! video/x-raw,framerate=10/1" : "v4l2src ! decodebin", WIDTH, HEIGHT, 24);
+  g_autofree char *text = g_strdup_printf("%s ! videoconvert ! videoscale add-borders=true ! videorate drop-only=true max-rate=%d ! video/x-raw,format=I420,width=%d,height=%d,pixel-aspect-ratio=1/1 ! queue max-size-buffers=2 leaky=downstream",
+    testing ? "videotestsrc is-live=true pattern=ball ! video/x-raw,framerate=15/1" : screen ? "ximagesrc use-damage=false ! video/x-raw,framerate=10/1" : "v4l2src ! decodebin", 24, WIDTH, HEIGHT);
   g_autoptr(GError) error = NULL;
   lens = gst_parse_bin_from_description(text, TRUE, &error);
   if (!lens) { say_error("Камера не найдена"); return; }
@@ -533,6 +552,7 @@ int main(int argc, char **argv)
   g_io_add_watch(input, G_IO_IN | G_IO_HUP | G_IO_ERR, on_input, NULL);
   g_main_loop_run(loop);
   if (pipe_) gst_element_set_state(pipe_, GST_STATE_NULL);
+  if (testing) g_printerr("lens %d, encoder %d -> %d\n", lens_out, pen_in, pen_out);
   if (testing) g_printerr("HEARD %d SEEN %d\n", g_atomic_int_get(&heard), g_atomic_int_get(&seen));
   return 0;
 }
