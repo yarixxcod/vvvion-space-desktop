@@ -58,6 +58,8 @@ jobs:
   windows:
     name: Windows x64 installer
     runs-on: windows-latest
+    permissions:
+      contents: write
     env:
       REQUIRE_UPDATER_SIGNATURE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/build/') && endsWith(github.ref, '-signed')) }}
     steps:
@@ -117,12 +119,40 @@ jobs:
             Write-Host "Updater signing key present: building signed updater artifacts"
             '{"bundle":{"createUpdaterArtifacts":true}}' | Set-Content -Encoding utf8 updater.conf.json
             npx tauri build --config updater.conf.json
+            if ($LASTEXITCODE) { Start-Sleep 20; npx tauri build --config updater.conf.json }
           } elseif ($env:REQUIRE_UPDATER_SIGNATURE -eq "true") {
             throw "Updater signing key is required for this release build"
           } else {
             Write-Host "Building without updater signatures (not a v* tag)"
             npx tauri build
+            # The tools of the installer come from the net, and it fails now and then. What is built is not built again.
+            if ($LASTEXITCODE) { Start-Sleep 20; npx tauri build }
           }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Pictures of the program
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/')
+        continue-on-error: true
+        shell: pwsh
+        env:
+          PUSH: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);'
+          function Shot($name) {
+            $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+            [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            $picture.Save("$PWD/shots/$name.png")
+          }
+          function Tap($x, $y) { [W.U]::SetCursorPos($x, $y) | Out-Null; [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0) }
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $app = Start-Process target/release/vvvion-space-desktop.exe -PassThru
+          Start-Sleep 35; Shot site
+          Tap 27 22; Start-Sleep 3; Shot menu
+          Tap 27 700; Start-Sleep 4; Shot settings
+          if ($app.HasExited) { Write-Host "::error title=Windows::the program ended by itself with $($app.ExitCode)" }
+          Stop-Process $app -Force -ErrorAction SilentlyContinue
+          cd shots; git init -q; git add .; git -c user.name=ci -c user.email=ci@vvvion.space commit -qm $env:GITHUB_SHA; git push -qf $env:PUSH HEAD:ci/shots-windows
       - name: Collect installers + SHA256SUMS
         shell: pwsh
         run: |
