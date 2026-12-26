@@ -313,6 +313,8 @@ export interface WindowInfo {
   focused: boolean;
   /** Only icons in the side menu: by choice or because the window is narrow. */
   compact: boolean;
+  /** Compact for lack of room. */
+  narrow: boolean;
   theme: "system" | "light" | "dark" | string;
 }
 

@@ -28,7 +28,13 @@ pub struct WindowInfo {
     pub fullscreen: bool,
     pub focused: bool,
     pub compact: bool,
+    /// Compact for lack of room: the button of the menu has nothing to switch.
+    pub narrow: bool,
     pub theme: String,
+}
+
+pub fn narrow(window: &Window) -> bool {
+    window.inner_size().ok().zip(window.scale_factor().ok()).is_some_and(|(size, scale)| crate::narrow(size.to_logical::<f64>(scale).width))
 }
 
 pub fn info(app: &AppHandle) -> WindowInfo {
@@ -41,13 +47,14 @@ pub fn info(app: &AppHandle) -> WindowInfo {
     let chosen = state.settings.lock().sidebar_compact;
     match app.get_window("main") {
         Some(w) => WindowInfo {
-            compact: crate::compact(chosen, w.inner_size().ok().zip(w.scale_factor().ok()).map_or(f64::MAX, |(size, scale)| size.to_logical::<f64>(scale).width)),
+            compact: chosen || narrow(&w),
+            narrow: narrow(&w),
             maximized: w.is_maximized().unwrap_or(false),
             fullscreen: w.is_fullscreen().unwrap_or(false),
             focused: w.is_focused().unwrap_or(false),
             theme,
         },
-        None => WindowInfo { maximized: false, fullscreen: false, focused: false, compact: chosen, theme },
+        None => WindowInfo { maximized: false, fullscreen: false, focused: false, compact: chosen, narrow: false, theme },
     }
 }
 

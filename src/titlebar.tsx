@@ -34,7 +34,7 @@ type Edge = "North" | "NorthWest" | "NorthEast";
 
 function Titlebar() {
   const { progress, ready } = useUpdateStatus();
-  const [w, setW] = useState<WindowInfo>({ maximized: false, fullscreen: false, focused: true, compact: false, theme: "system" });
+  const [w, setW] = useState<WindowInfo>({ maximized: false, fullscreen: false, focused: true, compact: false, narrow: false, theme: "system" });
   const bars = useKept<SiteBars | null>("site-bars", api.siteBars, null);
   const call = useKept<SiteCall | null>("site-call", api.siteCall, null);
   const [panel, setPanel] = useState("");
@@ -88,7 +88,7 @@ function Titlebar() {
   return (
     <header className={`tb${w.focused ? "" : " blur"}${w.maximized ? " max" : ""}`} data-system={LINUX ? "linux" : "windows"}>
       <div className="tb-lead">
-        <button className="tb-icon" title={menu} aria-label={menu} onClick={go("menu")}><MaterialIcon name="menu" size={20} /></button>
+        {!w.narrow && <button className="tb-icon" title={menu} aria-label={menu} onClick={go("menu")}><MaterialIcon name="menu" size={20} /></button>}
         <button className="tb-icon" title="Назад (Alt+←)" aria-label="Назад" onClick={go("back")}><MaterialIcon name="arrow_back" size={20} /></button>
         <button className="tb-icon" title="Обновить страницу (F5)" aria-label="Обновить страницу" onClick={go("reload")}><MaterialIcon name="refresh" size={20} /></button>
       </div>

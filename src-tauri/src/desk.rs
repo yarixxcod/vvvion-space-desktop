@@ -250,6 +250,7 @@ pub fn header_action(app: AppHandle, webview: Webview, action: String) -> Result
     }
     let state = app.state::<AppState>();
     match action.as_str() {
+        "menu" if app.get_window("main").is_some_and(|window| crate::chrome::narrow(&window)) => {}
         "menu" => {
             {
                 let mut settings = state.settings.lock();

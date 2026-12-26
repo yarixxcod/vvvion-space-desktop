@@ -52,9 +52,13 @@ const SIDEBAR_COMPACT: f64 = 64.0;
 /// In a window narrower than this the site needs the room more than the names of the sections do.
 const SIDEBAR_ROOM: f64 = 1040.0;
 
+/// There is no room for the names of the sections, whatever the person has chosen.
+pub fn narrow(width: f64) -> bool {
+    width < SIDEBAR_ROOM
+}
 /// Only icons in the side menu, by choice or for lack of room.
-pub fn compact(chosen: bool, width: f64) -> bool {
-    chosen || width < SIDEBAR_ROOM
+fn compact(chosen: bool, width: f64) -> bool {
+    chosen || narrow(width)
 }
 fn sidebar_width(chosen: bool, width: f64) -> f64 {
     if compact(chosen, width) { SIDEBAR_COMPACT } else { SIDEBAR_WIDE }
