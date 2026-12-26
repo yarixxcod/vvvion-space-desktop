@@ -159,7 +159,7 @@ static void on_track(GstElement *from, GstPad *pad, gpointer nothing)
   gboolean show = !voice && has_screen && has("gtksink");
   g_autoptr(GError) error = NULL;
   GstElement *bin = gst_parse_bin_from_description(voice
-    ? "queue ! rtpopusdepay ! opusdec plc=true use-inband-fec=true ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2"
+    ? "queue ! rtpopusdepay ! opusdec plc=true use-inband-fec=true ! audioconvert ! audioresample ! capsfilter caps=audio/x-raw,format=S16LE,rate=48000,channels=2"
     : show ? "queue ! rtpvp8depay ! vp8dec ! videoconvert ! gtksink name=film sync=false"
            : "queue ! rtpvp8depay ! vp8dec ! fakesink name=film sync=false", TRUE, &error);
   if (!bin) { g_printerr("track: %s\n", error ? error->message : ""); return; }
