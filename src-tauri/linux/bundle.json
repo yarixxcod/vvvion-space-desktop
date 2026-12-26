@@ -8,21 +8,48 @@
       "sidecar/sing-box.LICENSE": "licenses/sing-box.LICENSE",
       "sidecar/sing-box.SOURCE.txt": "licenses/sing-box.SOURCE.txt",
       "sidecar/russia-v2ray-rules-dat.LICENSE": "licenses/GPL-3.0.txt",
-      "sidecar/rules.lock.json": "licenses/vpn-rules.sources.json"
+      "sidecar/rules.lock.json": "licenses/vpn-rules.sources.json",
+      "binaries/linux/vvvion-call": "call/vvvion-call"
     },
     "linux": {
       "deb": {
         "section": "net",
         "desktopTemplate": "linux/app.desktop",
-        "depends": ["pkexec | policykit-1", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"],
-        "recommends": ["gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "xdg-utils"],
-        "files": { "/usr/share/polkit-1/actions/space.vvvion.desktop.policy": "linux/space.vvvion.desktop.policy" }
+        "depends": [
+          "pkexec | policykit-1",
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-nice",
+          "gstreamer1.0-plugins-bad",
+          "libjson-glib-1.0-0"
+        ],
+        "recommends": [
+          "gstreamer1.0-libav",
+          "gstreamer1.0-pulseaudio",
+          "gstreamer1.0-gtk3",
+          "xdg-utils"
+        ],
+        "files": {
+          "/usr/share/polkit-1/actions/space.vvvion.desktop.policy": "linux/space.vvvion.desktop.policy"
+        }
       },
       "rpm": {
-        "depends": ["polkit"],
+        "depends": [
+          "polkit",
+          "json-glib"
+        ],
         "desktopTemplate": "linux/app.desktop",
-        "recommends": ["gstreamer1-plugins-good", "gstreamer1-plugins-bad-free", "gstreamer1-plugin-libav", "xdg-utils"],
-        "files": { "/usr/share/polkit-1/actions/space.vvvion.desktop.policy": "linux/space.vvvion.desktop.policy" }
+        "recommends": [
+          "gstreamer1-plugins-good",
+          "gstreamer1-plugins-bad-free",
+          "gstreamer1-plugin-libav",
+          "xdg-utils",
+          "libnice-gstreamer1",
+          "gstreamer1-plugins-good-gtk"
+        ],
+        "files": {
+          "/usr/share/polkit-1/actions/space.vvvion.desktop.policy": "linux/space.vvvion.desktop.policy"
+        }
       }
     }
   }

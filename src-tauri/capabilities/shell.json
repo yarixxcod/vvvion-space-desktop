@@ -38,8 +38,6 @@
     "allow-app-quit",
     "allow-app-pick-folder",
     "allow-site-go",
-    "allow-site-reload",
-    "allow-site-history",
     "allow-set-view-mode",
     "allow-window-control",
     "allow-window-state",
@@ -69,6 +67,7 @@
     "allow-torrent-settings-set",
     "allow-torrent-history",
     "allow-torrent-clear-history",
-    "allow-torrent-free-space"
+    "allow-torrent-free-space",
+    "allow-site-bars"
   ]
 }

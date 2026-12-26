@@ -74,6 +74,8 @@ pub fn watch(app: &AppHandle) {
         let mut shown = None;
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
+            // A ready update has no event of its own.
+            crate::desk::refresh_tray(&app);
             let state = app.state::<AppState>();
             let wanted = state.settings.lock().taskbar_progress;
             let now = if wanted {

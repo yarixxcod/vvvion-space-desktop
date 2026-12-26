@@ -64,6 +64,12 @@ pub(crate) enum SiteAction {
     Badge { count: u32 },
     /// «Проверить обновления» in the account settings of the site.
     CheckUpdates,
+    /// The section, its title, unread messages and the person: the header and the side menu show them.
+    Bars { state: Option<crate::desk::Bars> },
+    /// A call between people, for the header and the ring over other windows.
+    Call { state: Option<crate::desk::Call> },
+    /// Linux only: the page passes the letters of a call to the engine of the program.
+    Peer { op: serde_json::Value },
     /// The site hands a magnet link to VVVion Torrents (opens the preview dialog only).
     Magnet { uri: String },
     VpnAccount { challenge: String, response: crate::vpn::account::Response },
@@ -208,8 +214,25 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
             *state.media.lock() = m.clone();
             let _ = app.emit_to("shell", "media-state", &m);
             let _ = app.emit_to("tray", "media-state", &m);
+            crate::desk::refresh_tray(&app);
         }
-        SiteAction::Ready => state.site_seen.store(true, Ordering::SeqCst),
+        SiteAction::Ready => {
+            state.site_seen.store(true, Ordering::SeqCst);
+            crate::desk::forget(&app);
+            #[cfg(target_os = "linux")]
+            crate::peer::close();
+        }
+        SiteAction::Bars { state } => crate::desk::set_bars(&app, state),
+        SiteAction::Call { state } => crate::desk::set_call(&app, state),
+        SiteAction::Peer { op } => {
+            #[cfg(target_os = "linux")]
+            crate::peer::take(&app, op)?;
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = op;
+                return Err("звонки делает сам движок сайта".into());
+            }
+        }
         SiteAction::Badge { count } => crate::taskbar::set_badge(&app, count.min(100_000)),
         SiteAction::CheckUpdates => crate::open_updates(&app),
         SiteAction::Notify { id, title, body, only_when_background, url } => {
@@ -221,11 +244,7 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
                 return Ok(());
             }
             if only_when_background {
-                let visible_and_focused = app
-                    .get_window("main")
-                    .map(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
-                    .unwrap_or(false);
-                if visible_and_focused && state.mode.lock().as_str() == "site" {
+                if crate::desk::in_front(&app) {
                     return Ok(());
                 }
             }
@@ -356,6 +375,7 @@ pub fn app_settings_set(app: AppHandle, webview: Webview, settings: AppSettings)
     }
     if old.sidebar_compact != new.sidebar_compact {
         layout(&app);
+        crate::chrome::broadcast(&app);
     }
     state.save_settings();
     let out = state.settings.lock().clone();
@@ -531,9 +551,7 @@ pub fn site_go(app: AppHandle, webview: Webview, path: String) -> CmdResult<()> 
     Ok(())
 }
 
-#[tauri::command]
-pub fn site_reload(app: AppHandle, webview: Webview) -> CmdResult<()> {
-    shell_only(&webview)?;
+pub fn reload(app: &AppHandle) {
     if let Some(site) = app.get_webview("site") {
         let on_site = site.url().map(|u| nav::is_site(&u)).unwrap_or(false);
         if on_site {
@@ -545,18 +563,7 @@ pub fn site_reload(app: AppHandle, webview: Webview) -> CmdResult<()> {
             }
         }
     }
-    set_mode(&app, "site");
-    Ok(())
-}
-
-#[tauri::command]
-pub fn site_history(app: AppHandle, webview: Webview, back: bool) -> CmdResult<()> {
-    shell_only(&webview)?;
-    if let Some(site) = app.get_webview("site") {
-        let _ = site.eval(if back { "history.back()" } else { "history.forward()" });
-    }
-    set_mode(&app, "site");
-    Ok(())
+    set_mode(app, "site");
 }
 
 #[tauri::command]

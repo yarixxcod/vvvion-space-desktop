@@ -54,3 +54,14 @@ window.VvvionDesktop: {
   открыть пустой чат и поставить курсор в поле ввода.
 * Страница внутри приложения не бывает `document.hidden`, даже когда окно в трее. Для «человек
   не смотрит» проверяйте `document.hasFocus()`.
+
+## Добавлено в 0.7.0
+
+Новые признаки: `bars`, `call`, только в Linux `peer`.
+
+* `bars(state | null)` — что показать в шапке и меню программы: `tab`, `title`, `back`, `unread`, `admin`, `search`, `me {name, image}`.
+  Программа чистит и обрезает поля, картинка принимается только с адресом `/api/avatar/…`. Сайт в ответ прячет свою шапку.
+* `call(state | null)` — звонок: `phase` (`incoming`, `dialing`, `connecting`, `talking`, `weak`), `name`, `image`, `video`, `since`, `microphone`.
+* События от программы: `vv-native-act` (`search`, `back`, `account`) и `vv-call-act` (`answer`, `answer-voice`, `end`, `microphone`, `open`).
+* `peer(op)` и событие `vv-peer` — движок звонков для Linux, см. начало `native/call/vvvion-call.c`. Микрофон и камера включаются
+  после вопроса пользователю, как и в самой странице.

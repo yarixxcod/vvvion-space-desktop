@@ -15,6 +15,9 @@
     "allow-window-control",
     "allow-window-state",
     "allow-app-update-ready",
-    "allow-app-update-progress"
+    "allow-app-update-progress",
+    "allow-header-action",
+    "allow-site-bars",
+    "allow-site-call"
   ]
 }

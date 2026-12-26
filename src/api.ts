@@ -122,6 +122,29 @@ export interface AppSettings {
   taskbarProgress: boolean;
 }
 
+/** What the site shows now; the header and the side menu of the program follow it. */
+export interface SiteBars {
+  tab: string;
+  title: string;
+  back: boolean;
+  unread: number;
+  admin: boolean;
+  search: boolean;
+  me: { name: string; image: string | null } | null;
+}
+
+export interface SiteCall {
+  id: string;
+  phase: "incoming" | "dialing" | "connecting" | "talking" | "weak";
+  name: string;
+  image: string | null;
+  video: boolean;
+  since: number | null;
+  microphone: boolean;
+}
+
+export type HeaderAction = "back" | "reload" | "search" | "account" | "menu" | "call-open" | "call-answer" | "call-answer-voice" | "call-end" | "call-microphone";
+
 export interface HistoryEntry {
   infoHash: string;
   name: string;
@@ -241,11 +264,12 @@ export const api = {
   quit: () => invoke<void>("app_quit"),
   pickFolder: (start?: string) => invoke<string | null>("app_pick_folder", { start: start || null }),
   siteGo: (path: string) => invoke<void>("site_go", { path }),
-  siteReload: () => invoke<void>("site_reload"),
-  siteHistory: (back: boolean) => invoke<void>("site_history", { back }),
   setMode: (mode: "site" | "native") => invoke<void>("set_view_mode", { mode }),
   windowControl: (action: WindowAction) => invoke<void>("window_control", { action }),
   windowState: () => invoke<WindowInfo>("window_state"),
+  siteBars: () => invoke<SiteBars | null>("site_bars"),
+  siteCall: () => invoke<SiteCall | null>("site_call"),
+  header: (action: HeaderAction) => invoke<void>("header_action", { action }),
   media: (action: "toggle" | "nexttrack" | "previoustrack") => invoke<void>("media_control", { action }),
   mediaState: () => invoke<MediaState>("media_state"),
   downloads: () => invoke<SiteDownload[]>("downloads_list"),
@@ -287,6 +311,8 @@ export interface WindowInfo {
   maximized: boolean;
   fullscreen: boolean;
   focused: boolean;
+  /** Only icons in the side menu: by choice or because the window is narrow. */
+  compact: boolean;
   theme: "system" | "light" | "dark" | string;
 }
 

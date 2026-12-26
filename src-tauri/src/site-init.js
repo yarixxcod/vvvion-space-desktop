@@ -16,7 +16,8 @@
 
   // Public, versioned API for the site (see docs/SITE-BRIDGE-RU.md). Every method is
   // fire-and-forget and returns a Promise<boolean> (true = accepted by the app).
-  var FEATURES = ["notify", "torrent", "media", "downloads", "shortcuts", "vpn", "notifyUrl", "badge", "ask", "checkUpdates"];
+  var FEATURES = ["notify", "torrent", "media", "downloads", "shortcuts", "vpn", "notifyUrl", "badge", "ask", "checkUpdates", "bars", "call"];
+  if ("__VV_DESKTOP_PEER__") FEATURES.push("peer");
   function call(action) {
     try {
       var ipc = window.__TAURI_INTERNALS__;
@@ -44,6 +45,12 @@
           var count = Math.floor(Number(n));
           return call({ type: "badge", count: count > 0 ? Math.min(count, 100000) : 0 });
         },
+        // What the header and the side menu show; null on pages without sections.
+        bars: function (state) { return call({ type: "bars", state: state || null }); },
+        // A call between people; null when there is none.
+        call: function (state) { return call({ type: "call", state: state || null }); },
+        // Linux only: letters for the engine of calls inside the program. Its answers come as "vv-peer" events.
+        peer: function (op) { return op && typeof op.op === "string" ? call({ type: "peer", op: op }) : Promise.resolve(false); },
         checkUpdates: function () { return call({ type: "checkUpdates" }); },
         importVpn: function (url, name) {
           if (typeof url !== "string" || url.length > 200) return Promise.resolve(false);

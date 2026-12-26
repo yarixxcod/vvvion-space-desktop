@@ -6494,7 +6494,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-space-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6530,13 +6530,14 @@ dependencies = [
  "vvvion-vpn-helper",
  "webkit2gtk",
  "webview2-com",
+ "windows",
  "windows-core",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "vvvion-torrent"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6555,7 +6556,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-vpn"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "ipnet",
@@ -6569,7 +6570,7 @@ dependencies = [
 
 [[package]]
 name = "vvvion-vpn-helper"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "hex",
  "libc",

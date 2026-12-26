@@ -11,7 +11,7 @@ export default defineConfig({
     outDir: "dist",
     sourcemap: false,
     chunkSizeWarningLimit: 800,
-    // The shell, window caption and tray each have an isolated entry point.
-    rollupOptions: { input: { main: "index.html", titlebar: "titlebar.html", tray: "tray.html" } },
+    // The shell, window header, tray and ring each have an isolated entry point.
+    rollupOptions: { input: { main: "index.html", titlebar: "titlebar.html", tray: "tray.html", call: "call.html" } },
   },
 });

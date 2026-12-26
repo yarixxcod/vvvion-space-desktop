@@ -18,6 +18,8 @@ async fn service<'a>(webview: &Webview, state: &'a AppState) -> CmdResult<&'a Mu
 
 pub(super) fn emit(app: &AppHandle, status: &Status) {
     let _ = app.emit_to("shell", "vpn-state", status);
+    app.state::<crate::desk::Desk>().vpn.store(status.connected, std::sync::atomic::Ordering::SeqCst);
+    crate::desk::refresh_tray(app);
 }
 
 #[tauri::command]

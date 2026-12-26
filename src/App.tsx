@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, on, type AppSettings, type EngineSummary, type MediaState, type WindowInfo, type TorrentPreview, type VpnStatus } from "./api";
+import { emitTo } from "@tauri-apps/api/event";
+import { api, on, type AppSettings, type EngineSummary, type SiteBars, type MediaState, type WindowInfo, type TorrentPreview, type VpnStatus } from "./api";
 import { Sidebar, SITE_SECTIONS, type Panel } from "./components/Sidebar";
 import { TorrentsPanel } from "./components/Torrents";
 import { DownloadsPanel } from "./components/Downloads";
 import { VpnPanel } from "./components/Vpn";
 import { SettingsPanel } from "./components/Settings";
 import { useUpdateStatus, updateBytes, updateLabel, updatePercent } from "./update-status";
+import { useKept } from "./site-state";
 import { Toasts, toast } from "./components/Toasts";
 
 function applyTheme(theme: AppSettings["theme"] | undefined, siteTheme: "light" | "dark" | null) {
@@ -13,6 +15,8 @@ function applyTheme(theme: AppSettings["theme"] | undefined, siteTheme: "light" 
   const dark = preference ? preference === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
+
+const TITLES: Record<Exclude<Panel, "site">, string> = { torrents: "Торренты", vpn: "Connect", downloads: "Загрузки", settings: "Настройки" };
 
 export function App() {
   const [vpnConnected, setVpnConnected] = useState(false);
@@ -26,6 +30,8 @@ export function App() {
   const [media, setMedia] = useState<MediaState | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
   const { progress, ready: updateReady } = useUpdateStatus();
+  const bars = useKept<SiteBars | null>("site-bars", api.siteBars, null);
+  const [compact, setCompact] = useState(false);
   const [updatesRequested, setUpdatesRequested] = useState(0);
   const [incoming, setIncoming] = useState<{ magnet?: string; file?: string; preview?: TorrentPreview; seq: number } | null>(null);
   const seq = useRef(0);
@@ -83,7 +89,9 @@ export function App() {
       on<string>("shortcut", (k) => handleShortcut(k)),
       on<WindowInfo>("window-state", (w) => {
         fullscreen.current = w.fullscreen;
+        setCompact(w.compact);
       }),
+      on<AppSettings>("settings-changed", setSettings),
       on<string>("engine-error", (e) => toast(`Торрент-движок не запустился: ${e}`)),
     ];
     let active = true;
@@ -95,7 +103,7 @@ export function App() {
         if (active) toast(String(e));
       });
     void api.mediaState().then(setMedia).catch(() => {});
-    void api.windowState().then((w) => (fullscreen.current = w.fullscreen)).catch(() => {});
+    void api.windowState().then((w) => { fullscreen.current = w.fullscreen; setCompact(w.compact); }).catch(() => {});
     const goOnline = () => setOnline(true);
     const goOffline = () => setOnline(false);
     window.addEventListener("online", goOnline);
@@ -116,6 +124,11 @@ export function App() {
     scheme.addEventListener("change", update);
     return () => scheme.removeEventListener("change", update);
   }, [settings?.theme, siteTheme]);
+
+  // The header stands in its own webview: it has to know which panel covers the site.
+  useEffect(() => {
+    void emitTo("titlebar", "panel", panel === "site" ? "" : TITLES[panel]).catch(() => {});
+  }, [panel]);
 
   // light polling of the aggregated torrent summary for the sidebar badge
   useEffect(() => {
@@ -191,13 +204,13 @@ export function App() {
   }, []);
 
   const autoUpdate = settings?.checkUpdates ?? true;
-  const compact = settings?.sidebarCompact ?? false;
 
   return (
     <div className={`app ${panel === "site" ? "mode-site" : "mode-native"} ${compact ? "compact" : ""}`}>
       <Sidebar
         panel={panel}
         sitePath={sitePath}
+        bars={bars}
         compact={compact}
         online={online}
         media={media}

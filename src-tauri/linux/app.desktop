@@ -8,6 +8,22 @@ Icon={{icon}}
 StartupWMClass={{exec}}
 Categories=Network;InstantMessaging;
 Terminal=false
+Actions=ask;messages;torrents;
 {{#if mime_type}}
 MimeType={{mime_type}}
 {{/if}}
+
+[Desktop Action ask]
+Name=New question
+Name[ru]=Новый вопрос
+Exec={{exec}} vvvion://ask
+
+[Desktop Action messages]
+Name=Messages
+Name[ru]=Сообщения
+Exec={{exec}} vvvion://open/?place=chat
+
+[Desktop Action torrents]
+Name=Torrents
+Name[ru]=Торренты
+Exec={{exec}} vvvion://torrents

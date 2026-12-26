@@ -4,13 +4,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { MediaState } from "./api";
 import { MaterialIcon } from "./components/MaterialIcon";
+import { useKept } from "./site-state";
 import { updateBytes, updateLabel, useUpdateStatus } from "./update-status";
 import "./tray.css";
+
+type TrayState = { unread: number; vpn: boolean };
 
 function Tray() {
   const { progress, ready } = useUpdateStatus();
   const [media, setMedia] = useState<MediaState | null>(null);
   const [error, setError] = useState(false);
+  const { unread, vpn } = useKept<TrayState>("tray-state", () => invoke<TrayState>("tray_state"), { unread: 0, vpn: false });
   const hasTrack = Boolean(media?.title);
   const toggle = media?.playing ? "Пауза" : "Воспроизвести";
 
@@ -70,10 +74,12 @@ function Tray() {
 
       <div className="tray-section">
         <button onClick={() => act("ask")}><MaterialIcon name="add_comment" size={19} />Новый вопрос</button>
-        <button onClick={() => act("vpn")}><MaterialIcon name="shield_lock" size={19} />Connect</button>
+        <button onClick={() => act("messages")}><MaterialIcon name="chat_bubble" size={19} />Сообщения{unread > 0 && <b className="tray-count">{unread > 99 ? "99+" : unread}</b>}</button>
+        <button onClick={() => act("vpn")}><MaterialIcon name="shield_lock" size={19} /><span>Connect<small>{vpn ? "Подключён" : "Выключен"}</small></span></button>
         <button onClick={() => act("torrents")}><MaterialIcon name="swap_vert" size={19} />Торренты</button>
-        
-        <button onClick={() => act("updates")}><MaterialIcon name="system_update_alt" size={19} /><span>
+        <button onClick={() => act("downloads")}><MaterialIcon name="download" size={19} />Загрузки</button>
+        <button onClick={() => act("settings")}><MaterialIcon name="settings" size={19} />Настройки</button>
+        <button className="tray-wide" onClick={() => act("updates")}><MaterialIcon name="system_update_alt" size={19} /><span>
           {progress ? updateLabel(progress) : ready ? `Обновление ${ready.version} готово` : "Обновления"}
           {progress?.phase === "downloading" && <small>{updateBytes(progress.bytesPerSecond)}/с</small>}
         </span></button>

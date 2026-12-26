@@ -1,3 +1,4 @@
+@import "./face.css";
 /* Native shell. Tonal surfaces, interactive states and semantic colors are shared by both themes. */
 :root,
 [data-theme="dark"] {
@@ -70,117 +71,45 @@ input, textarea, .mono, .path { user-select: text; }
 
 .app { display: flex; height: 100vh; }
 
-/* ---------- sidebar ---------- */
-.sidebar {
-  width: 76px;
-  flex: none;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 9px 6px;
-  background: var(--rail);
-  border-right: 1px solid var(--line);
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none;
-}
-.compact .sidebar { width: 60px; }
-.brand {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 42px;
-  height: 42px;
-  margin-bottom: 8px;
-  border: 0;
-  border-radius: 16px;
-  background: var(--subtle);
-  cursor: pointer;
-}
-.brand:hover { background: var(--tonal); }
-.nav-group { display: grid; gap: 2px; width: 100%; }
-.nav-item {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  min-width: 0;
-  width: 100%;
-  padding: 2px 0 3px;
-  border: 0;
-  border-radius: 15px;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 10.5px;
-  font-weight: 550;
-}
-.nav-item > span:last-child:not(.nav-indicator) {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.nav-indicator {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 54px;
-  height: 29px;
-  border-radius: 99px;
-  transition: background 150ms, color 150ms;
-}
-.compact .nav-indicator { width: 42px; height: 33px; }
-.nav-item:hover .nav-indicator { background: var(--surface-high); color: var(--fg); }
-.nav-item.active { color: var(--fg); font-weight: 700; }
-.nav-item.active .nav-indicator,
-.nav-item.active:hover .nav-indicator {
-  background: linear-gradient(165deg, color-mix(in oklab, var(--tonal), var(--accent) 14%), var(--tonal));
-  color: var(--tonal-fg);
-  box-shadow: inset 0 1px color-mix(in oklab, var(--accent) 28%, transparent);
-}
-.nav-indicator .material-symbols-rounded { font-size: 21px; font-variation-settings: "FILL" 0; }
+/* ---------- side menu: groups and names of the site, the same on Windows and Linux ---------- */
+.sidebar { display: flex; flex: none; flex-direction: column; width: 216px; height: 100vh; background: var(--rail); border-right: 1px solid var(--line); }
+.compact .sidebar { width: 64px; }
+.nav-scroll { flex: 1 1 0; min-height: 0; padding: 4px 8px 8px; overflow: hidden auto; scrollbar-width: none; }
+.nav-group { display: grid; gap: 1px; }
+.nav-title { margin: 12px 0 4px; padding-inline: 12px; overflow: hidden; color: var(--faint); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.nav-group:first-child .nav-title { margin-top: 4px; }
+.nav-item { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 36px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--muted); font-size: 13.5px; font-weight: 550; text-align: start; cursor: pointer; transition: background 120ms, color 120ms; }
+.nav-item:hover { background: var(--subtle); color: var(--fg); }
+.nav-item.active, .nav-item.active:hover { background: var(--tonal); color: var(--tonal-fg); }
+.nav-item:focus-visible { outline-offset: -2px; }
+.nav-item .material-symbols-rounded { flex: none; font-size: 21px; font-variation-settings: "FILL" 0; }
 .nav-item.active .material-symbols-rounded { font-variation-settings: "FILL" 1; }
-.nav-item:focus-visible { outline-offset: -1px; }
-.badge {
-  position: absolute;
-  top: -3px;
-  right: 1px;
-  min-width: 16px;
-  border-radius: 99px;
-  padding: 0 4px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 16px;
-}
-.nav-sep { width: 62%; height: 1px; background: var(--line); margin: 7px 0; flex: none; }
-.nav-tools, .mini-player { display: flex; align-items: center; gap: 2px; }
-.nav-tools { padding-top: 3px; flex-wrap: wrap; justify-content: center; }
-.nav-tools .icon-btn, .mini-player .icon-btn { width: 28px; height: 28px; }
-.compact .nav-tools { flex-direction: column; }
-.offline { color: var(--danger); display: grid; place-items: center; flex-basis: 100%; }
-.mini-player { flex-direction: column; padding: 4px 0; width: 100%; }
+.nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-count { flex: none; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; }
+.nav-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.nav-foot { display: grid; flex: none; gap: 1px; padding: 6px 8px 10px; border-top: 1px solid var(--line); }
+.offline { display: flex; align-items: center; gap: 12px; margin: 0; padding: 6px 12px; color: var(--danger); font-size: 13px; }
+.mini-player { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 6px 4px 6px 12px; border-radius: 16px; background: var(--subtle); }
+.mini-player p { flex: 1; margin: 0; min-width: 0; }
+.mini-player b, .mini-player small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-player b { font-size: 13px; font-weight: 600; }
+.mini-player small { color: var(--muted); font-size: 12px; }
+.mini-player > div { display: flex; flex: none; }
+.mini-player .icon-btn:first-child { display: none; }
+.mini-player .icon-btn { width: 32px; height: 32px; }
 .mini-player .play { background: var(--tonal); color: var(--tonal-fg); }
 
-/* A laptop screen: everything has to fit, the lower buttons used to end up below the window. */
-@media (max-height: 860px) {
-  .sidebar { padding-block: 6px; }
-  .sidebar .brand { margin-bottom: 4px; }
-  .nav-item { gap: 0; padding-block: 2px; line-height: 1.25; }
-  .nav-indicator { height: 24px; }
-  .nav-sep { margin-block: 4px; }
-  .mini-player { flex-direction: row; flex-wrap: wrap; justify-content: center; }
-  .mini-player .icon-btn { width: 18px; height: 24px; }
-}
-@media (max-height: 640px) {
-  .sidebar .nav-item > span:last-child:not(.nav-indicator) { display: none; }
-  .nav-indicator { height: 28px; }
-}
-.nav-scroll { flex: 1 1 0; min-height: 0; width: 100%; overflow: hidden auto; scrollbar-width: none; display: grid; justify-items: center; align-content: start; }
-.nav-scroll .nav-sep { justify-self: center; }
+.compact .nav-title { height: 1px; margin: 8px 10px; padding: 0; background: var(--line); font-size: 0; }
+.compact .nav-group:first-child .nav-title { display: none; }
+.compact .nav-item { justify-content: center; padding: 0; min-height: 38px; }
+.compact .nav-label, .compact .mini-player p { display: none; }
+.compact .nav-count, .compact .nav-dot { position: absolute; top: 3px; right: 5px; }
+.compact .nav-count { min-width: 16px; padding: 0 4px; font-size: 9.5px; line-height: 16px; }
+.compact .offline { justify-content: center; padding: 6px 0; }
+.compact .mini-player { justify-content: center; padding: 4px; background: none; }
+.compact .mini-player .icon-btn:not(.play) { display: none; }
+/* A low window keeps every row in sight as long as it can, then the list scrolls. */
+@media (max-height: 760px) { .nav-item, .compact .nav-item { min-height: 32px; } .nav-title { margin-top: 8px; margin-bottom: 2px; } }
 
 /* ---------- logo (same idea as the site mark) ---------- */
 .logo { position: relative; display: grid; place-items: center; }

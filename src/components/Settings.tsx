@@ -294,7 +294,7 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                     </span>
                   )}
                 </Item>
-                <ToggleItem icon="sidebar" label="Компактная боковая панель" hint="Только значки, без подписей" checked={app.sidebarCompact} onChange={(v) => saveApp({ sidebarCompact: v })} />
+                <ToggleItem icon="sidebar" label="Компактная боковая панель" hint="Только значки, без названий. В узком окне так всегда" checked={app.sidebarCompact} onChange={(v) => saveApp({ sidebarCompact: v })} />
               </Group>
             </>
           )}

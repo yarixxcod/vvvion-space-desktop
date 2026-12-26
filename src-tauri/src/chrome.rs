@@ -8,8 +8,8 @@ use serde::Serialize;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Window};
 
-/// Height of the custom title bar (logical px), like the Windows caption.
-pub const TITLEBAR_H: f64 = 32.0;
+/// Height of the header of the window (logical px): the section, the search, the talk, the profile and the buttons.
+pub const TITLEBAR_H: f64 = 44.0;
 pub const DEFAULT_SIZE: (f64, f64) = (1280.0, 820.0);
 pub const MIN_SIZE: (f64, f64) = (900.0, 600.0);
 
@@ -27,6 +27,7 @@ pub struct WindowInfo {
     pub maximized: bool,
     pub fullscreen: bool,
     pub focused: bool,
+    pub compact: bool,
     pub theme: String,
 }
 
@@ -37,14 +38,16 @@ pub fn info(app: &AppHandle) -> WindowInfo {
         // "Как на сайте": the colors of the system only until the site has told its own.
         theme = state.site_theme.lock().clone().unwrap_or(theme);
     }
+    let chosen = state.settings.lock().sidebar_compact;
     match app.get_window("main") {
         Some(w) => WindowInfo {
+            compact: crate::compact(chosen, w.inner_size().ok().zip(w.scale_factor().ok()).map_or(f64::MAX, |(size, scale)| size.to_logical::<f64>(scale).width)),
             maximized: w.is_maximized().unwrap_or(false),
             fullscreen: w.is_fullscreen().unwrap_or(false),
             focused: w.is_focused().unwrap_or(false),
             theme,
         },
-        None => WindowInfo { maximized: false, fullscreen: false, focused: false, theme },
+        None => WindowInfo { maximized: false, fullscreen: false, focused: false, compact: chosen, theme },
     }
 }
 

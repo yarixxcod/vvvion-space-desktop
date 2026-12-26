@@ -213,18 +213,13 @@ pub fn open_site(site: &Webview, target: Url) {
             settings.set_enable_encrypted_media(true);
             settings.set_media_playback_requires_user_gesture(false);
         }
-        let allowed = Rc::new(Cell::new((false, false)));
         part.connect_permission_request(move |part, request| {
             let own = part.uri().and_then(|uri| Url::parse(&uri).ok()).is_some_and(|url| crate::nav::is_site(&url));
             if !own {
                 request.deny();
             } else if let Some(media) = request.downcast_ref::<UserMediaPermissionRequest>() {
                 let (sound, picture) = (media.is_for_audio_device(), media.is_for_video_device());
-                let known = allowed.get();
-                if (!sound || known.0) && (!picture || known.1) && (sound || picture) {
-                    request.allow();
-                } else if (sound || picture) && ask(part, sound, picture) {
-                    allowed.set((known.0 || sound, known.1 || picture));
+                if (sound || picture) && consent(part, sound, picture) {
                     request.allow();
                 } else {
                     request.deny();
@@ -244,6 +239,30 @@ pub fn open_site(site: &Webview, target: Url) {
             tracing::warn!("could not open site: {error}");
         }
     }
+}
+
+thread_local! {
+    /// The microphone and the camera: asked once in a session.
+    static ALLOWED: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+}
+
+fn consent(part: &WebView, sound: bool, picture: bool) -> bool {
+    let known = ALLOWED.get();
+    let (sound, picture) = (sound && !known.0, picture && !known.1);
+    if !sound && !picture {
+        return true;
+    }
+    let yes = ask(part, sound, picture);
+    if yes {
+        ALLOWED.set((known.0 || sound, known.1 || picture));
+    }
+    yes
+}
+
+/// The same question for the engine of calls, which does not go through the page. Runs on the main thread.
+pub fn may_use(sound: bool, picture: bool) -> bool {
+    let site = VIEW.with_borrow(|view| view.parts.iter().find(|(name, _)| *name == "site").map(|(_, part)| part.clone()));
+    site.is_some_and(|site| consent(&site, sound, picture))
 }
 
 fn ask(part: &WebView, sound: bool, picture: bool) -> bool {
@@ -267,16 +286,16 @@ mod tests {
 
     #[test]
     fn parts_have_the_same_places_as_on_windows() {
-        let shape = Shape { native: false, sidebar: 76, top: 32 };
+        let shape = Shape { native: false, sidebar: 216, top: 44 };
         let at = |part, shape| place(part, shape, 1000, 700);
-        assert_eq!(at("titlebar", shape), (0, 0, 1000, 32));
-        assert_eq!(at("shell", shape), (0, 32, 76, 668));
-        assert_eq!(at("site", shape), (76, 32, 924, 668));
+        assert_eq!(at("titlebar", shape), (0, 0, 1000, 44));
+        assert_eq!(at("shell", shape), (0, 44, 216, 656));
+        assert_eq!(at("site", shape), (216, 44, 784, 656));
         let panel = Shape { native: true, ..shape };
-        assert_eq!(at("shell", panel), (0, 32, 1000, 668), "a panel covers the site");
+        assert_eq!(at("shell", panel), (0, 44, 1000, 656), "a panel covers the site");
         assert_eq!(at("site", panel), at("site", shape), "the site stays, music plays on");
-        assert_eq!(at("site", Shape { top: 0, ..shape }), (76, 0, 924, 700), "full screen");
-        assert_eq!(place("site", shape, 0, 0), (76, 32, 1, 1), "never a negative size");
+        assert_eq!(at("site", Shape { top: 0, ..shape }), (216, 0, 784, 700), "full screen");
+        assert_eq!(place("site", shape, 0, 0), (216, 44, 1, 1), "never a negative size");
     }
 
     #[test]

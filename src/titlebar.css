@@ -1,19 +1,28 @@
+@import "./face.css";
 /* Custom window caption. Colors follow the shell's Material 3 rail; buttons follow Windows 11. */
 :root,
 [data-theme="dark"] {
-  --tb-bg: #191722;
+  --tb-bg: #111014;
   --tb-fg: #f0edf7;
   --tb-muted: #a9a2b8;
   --tb-hover: #ffffff14;
   --tb-press: #ffffff0d;
+  --tb-field: #ffffff12;
+  --accent: #cfc1ff;
+  --call: #1f6b49;
+  --call-fg: #e3fff1;
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --tb-bg: #f1edf9;
+  --tb-bg: #ffffff;
   --tb-fg: #201a2c;
   --tb-muted: #665e74;
   --tb-hover: #0000000f;
   --tb-press: #00000009;
+  --tb-field: #ffffffb0;
+  --accent: #6247a6;
+  --call: #1b6a47;
+  --call-fg: #ffffff;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -21,13 +30,37 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 body {
   background: var(--tb-bg);
   color: var(--tb-fg);
-  font: 12px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 13px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   user-select: none;
   cursor: default;
 }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tb { position: relative; display: flex; height: 100%; align-items: stretch; }
-.tb-drag { flex: 1; display: flex; align-items: center; gap: 10px; padding-left: 14px; min-width: 0; }
-.tb-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.tb > * { flex: none; }
+.tb-lead { display: flex; align-items: center; gap: 2px; padding-inline: 10px 6px; }
+.tb-icon { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--tb-muted); cursor: pointer; }
+.tb-icon:hover { background: var(--tb-hover); color: var(--tb-fg); }
+.tb-icon:active { background: var(--tb-press); }
+.tb .tb-drag { flex: 1 1 0; display: flex; align-items: center; min-width: 48px; padding-left: 6px; }
+.tb .tb-gap { min-width: 12px; padding: 0; }
+.tb-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.tb-search { display: flex; align-self: center; align-items: center; gap: 8px; width: clamp(150px, 30vw, 380px); height: 30px; padding: 0 10px; border: 0; border-radius: 15px; background: var(--tb-field); color: var(--tb-muted); cursor: text; }
+[data-theme="light"] .tb-search { background: #f1edf9; }
+.tb-search:hover { background: var(--tb-hover); color: var(--tb-fg); }
+.tb-search span:nth-child(2) { flex: 1; text-align: start; }
+.tb-search kbd { font: inherit; font-size: 11px; opacity: .75; }
+.tb-call { display: flex; align-self: center; align-items: center; gap: 2px; height: 32px; margin-inline: 8px; padding: 2px; border-radius: 16px; background: var(--call); color: var(--call-fg); }
+.tb-call button { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; border: 0; border-radius: 14px; background: none; cursor: pointer; }
+.tb-call button:hover { background: #ffffff24; }
+.tb-call b { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.tb-call span:last-child { font-variant-numeric: tabular-nums; }
+.tb-call .tb-call-key { width: 28px; padding: 0; justify-content: center; }
+.tb-call .tb-call-key[aria-pressed="true"] { background: #ffffff; color: #14402c; }
+.tb-call .end, .tb-call .end:hover { background: #d93d42; color: #fff; }
+.tb-me { display: flex; align-self: center; align-items: center; gap: 6px; min-width: 34px; height: 34px; margin-inline: 4px 8px; padding: 3px; border: 0; border-radius: 17px; background: none; color: var(--tb-fg); cursor: pointer; }
+.tb-me:hover { background: var(--tb-hover); }
+.tb-me > span:nth-child(2) { padding-right: 9px; }
 .tb.blur .tb-title, .tb.blur .tb-btn { color: var(--tb-muted); }
 .tb-buttons { display: flex; }
 .tb-btn {
@@ -41,6 +74,12 @@ body {
 .tb-btn:focus-visible { box-shadow: inset 0 0 0 2px var(--tb-fg); }
 .tb-close:hover { background: #c42b1c; color: #fff !important; }
 .tb-close:active { background: #c42b1ce6; color: #ffffffcc !important; }
+/* Linux: round buttons, as in the windows of its own desktops. The places are the same on both systems. */
+[data-system="linux"] .tb-buttons { align-items: center; gap: 6px; padding-right: 10px; }
+[data-system="linux"] .tb-btn { width: 26px; height: 26px; border-radius: 50%; background: var(--tb-hover); }
+[data-system="linux"] .tb-btn:hover { background: color-mix(in srgb, var(--tb-fg) 20%, transparent); }
+[data-system="linux"] .tb-btn svg { width: 9px; height: 9px; }
+[data-system="linux"] .tb-close:hover { background: #c42b1c; }
 /* top resize band (left / right / bottom are handled by Windows outside the client area) */
 .tb-resize { position: absolute; top: 0; z-index: 2; }
 .tb-resize.n { left: 8px; right: 8px; height: 4px; cursor: n-resize; }
@@ -61,4 +100,4 @@ body {
   white-space: nowrap;
 }
 .tb-update:hover { border-color: var(--tb-muted); }
-@media (max-width: 560px) { .tb-update span { display: none; } }
+@media (max-width: 1100px) { .tb-update span, .tb-search kbd { display: none; } .tb-search { width: 150px; } }

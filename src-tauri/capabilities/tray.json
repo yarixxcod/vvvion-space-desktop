@@ -3,7 +3,16 @@
   "identifier": "tray",
   "description": "Bundled tray menu and read-only updater status",
   "windows": [],
-  "webviews": ["tray"],
+  "webviews": [
+    "tray"
+  ],
   "local": true,
-  "permissions": ["core:event:default", "allow-tray-action", "allow-media-state", "allow-app-update-ready", "allow-app-update-progress"]
+  "permissions": [
+    "core:event:default",
+    "allow-tray-action",
+    "allow-media-state",
+    "allow-app-update-ready",
+    "allow-app-update-progress",
+    "allow-tray-state"
+  ]
 }

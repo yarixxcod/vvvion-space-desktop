@@ -1,7 +1,11 @@
 import { StrictMode, useEffect, useState, type MouseEvent as RMouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, on, type WindowAction, type WindowInfo } from "./api";
+import { api, on, type HeaderAction, type SiteBars, type SiteCall, type WindowAction, type WindowInfo } from "./api";
+import { Face } from "./components/Face";
+import { MaterialIcon } from "./components/MaterialIcon";
+import { LINUX } from "./platform";
+import { clock, useKept, useNow } from "./site-state";
 import "./titlebar.css";
 import { useUpdateStatus, updateBytes, updateLabel } from "./update-status";
 
@@ -30,7 +34,11 @@ type Edge = "North" | "NorthWest" | "NorthEast";
 
 function Titlebar() {
   const { progress, ready } = useUpdateStatus();
-  const [w, setW] = useState<WindowInfo>({ maximized: false, fullscreen: false, focused: true, theme: "system" });
+  const [w, setW] = useState<WindowInfo>({ maximized: false, fullscreen: false, focused: true, compact: false, theme: "system" });
+  const bars = useKept<SiteBars | null>("site-bars", api.siteBars, null);
+  const call = useKept<SiteCall | null>("site-call", api.siteCall, null);
+  const [panel, setPanel] = useState("");
+  const now = useNow(Boolean(call?.since));
 
   useEffect(() => {
     const apply = (i: WindowInfo) => {
@@ -39,6 +47,7 @@ function Titlebar() {
     };
     void api.windowState().then(apply).catch(() => applyTheme("system"));
     const un = on<WindowInfo>("window-state", apply);
+    const unPanel = on<string>("panel", setPanel);
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onScheme = () => setW((cur) => (applyTheme(cur.theme), cur));
     mq.addEventListener("change", onScheme);
@@ -46,6 +55,9 @@ function Titlebar() {
       if (e.code === "F11") {
         e.preventDefault();
         void api.windowControl("toggleFullscreen");
+      } else if (e.code === "KeyK" && e.ctrlKey) {
+        e.preventDefault();
+        void api.header("search").catch(() => {});
       }
     };
     window.addEventListener("keydown", onKey);
@@ -54,6 +66,7 @@ function Titlebar() {
     window.addEventListener("contextmenu", noMenu);
     return () => {
       void un.then((f) => f());
+      void unPanel.then((f) => f());
       mq.removeEventListener("change", onScheme);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("contextmenu", noMenu);
@@ -61,24 +74,49 @@ function Titlebar() {
   }, []);
 
   const act = (a: WindowAction) => () => void api.windowControl(a).catch(() => {});
+  const go = (a: HeaderAction) => () => void api.header(a).catch(() => {});
   // The top resize edge sits inside our webview, so Windows cannot hit-test it: start it here.
   const resize = (edge: Edge) => (e: RMouseEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
     void getCurrentWindow().startResizeDragging(edge).catch(() => {});
   };
+  const title = panel || bars?.title || "VVVion Space";
+  const talk = call && call.phase !== "incoming" ? call : null;
+  const menu = w.compact ? "Показать названия разделов" : "Оставить только значки";
 
   return (
-    <div className={`tb${w.focused ? "" : " blur"}${w.maximized ? " max" : ""}`}>
-      <div className="tb-drag" data-tauri-drag-region="deep">
-        <span className="tb-title">VVVion Space</span>
+    <header className={`tb${w.focused ? "" : " blur"}${w.maximized ? " max" : ""}`} data-system={LINUX ? "linux" : "windows"}>
+      <div className="tb-lead">
+        <button className="tb-icon" title={menu} aria-label={menu} onClick={go("menu")}><MaterialIcon name="menu" size={20} /></button>
+        <button className="tb-icon" title="Назад (Alt+←)" aria-label="Назад" onClick={go("back")}><MaterialIcon name="arrow_back" size={20} /></button>
+        <button className="tb-icon" title="Обновить страницу (F5)" aria-label="Обновить страницу" onClick={go("reload")}><MaterialIcon name="refresh" size={20} /></button>
       </div>
+      <div className="tb-drag" data-tauri-drag-region="deep">
+        <h1 className="tb-title">{title}</h1>
+      </div>
+      {!panel && bars?.search ? (
+        <button className="tb-search" onClick={go("search")} aria-label="Поиск (Ctrl+K)">
+          <MaterialIcon name="search" size={18} /><span>Поиск</span><kbd>Ctrl K</kbd>
+        </button>
+      ) : null}
+      <div className="tb-drag tb-gap" data-tauri-drag-region="deep" />
+      {talk && (
+        <div className="tb-call" role="group" aria-label={`Звонок: ${talk.name}`}>
+          <button onClick={go("call-open")} title="Открыть звонок"><MaterialIcon name={talk.video ? "videocam" : "call"} size={17} /><b>{talk.name}</b><span>{talk.since ? clock(talk.since, now) : talk.phase === "dialing" ? "вызов…" : "соединяю…"}</span></button>
+          <button className="tb-call-key" aria-pressed={!talk.microphone} onClick={go("call-microphone")} title={talk.microphone ? "Выключить микрофон" : "Включить микрофон"} aria-label={talk.microphone ? "Выключить микрофон" : "Включить микрофон"}><MaterialIcon name={talk.microphone ? "mic" : "mic_off"} size={17} /></button>
+          <button className="tb-call-key end" onClick={go("call-end")} title="Завершить" aria-label="Завершить звонок"><MaterialIcon name="call_end" size={17} /></button>
+        </div>
+      )}
       {(progress || ready) && (
         <button className="tb-update" onClick={act("showUpdates")}>
           {progress ? updateLabel(progress) : `Обновление ${ready?.version} готово`}
           {progress?.phase === "downloading" && <span> · {updateBytes(progress.bytesPerSecond)}/с</span>}
         </button>
       )}
+      <button className="tb-me" onClick={go("account")} title={bars?.me ? bars.me.name : "Войти"} aria-label={bars?.me ? `Профиль: ${bars.me.name}` : "Войти в аккаунт"}>
+        {bars?.me ? <Face name={bars.me.name} image={bars.me.image} size={28} /> : <><MaterialIcon name="account_circle" size={22} /><span>Войти</span></>}
+      </button>
       <div className="tb-buttons">
         <button className="tb-btn" title="Во весь экран (F11)" aria-label="Во весь экран" onClick={act("toggleFullscreen")}>
           {GLYPH.fullscreen}
@@ -105,7 +143,7 @@ function Titlebar() {
           <div className="tb-resize ne" onMouseDown={resize("NorthEast")} />
         </>
       )}
-    </div>
+    </header>
   );
 }
 

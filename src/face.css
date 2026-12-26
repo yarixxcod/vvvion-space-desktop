@@ -1,0 +1,2 @@
+.face { display: grid; flex: none; place-items: center; overflow: hidden; border-radius: 50%; background: var(--tonal, #3e345b); color: var(--tonal-fg, #eadfff); font-weight: 650; line-height: 1; }
+.face img { display: block; object-fit: cover; }

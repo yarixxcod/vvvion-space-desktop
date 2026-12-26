@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "call",
+  "description": "The small window of an incoming call (bundled UI): who calls, answer, decline.",
+  "windows": [],
+  "webviews": [
+    "call"
+  ],
+  "local": true,
+  "permissions": [
+    "core:event:default",
+    "allow-site-call",
+    "allow-header-action"
+  ]
+}

@@ -1,6 +1,6 @@
 # VVVion Space Desktop
 
-Нативное приложение VVVion Space для Windows 10/11 x64 (Tauri 2 + Rust + React/TypeScript +
+Нативное приложение VVVion Space для Windows 10/11 и Linux, x64 (Tauri 2 + Rust + React/TypeScript +
 WebView2): весь сайт vvvion.space в окне приложения плюс нативные функции Windows и встроенный
 торрент-клиент **VVVion Torrents** (движок librqbit).
 

@@ -102,6 +102,9 @@ pub enum OpenRequest {
     TorrentFile(PathBuf),
     SitePath(String),
     VpnImport(VpnImport),
+    /// The rows of the menu of the icon: a new question and the panels of the program.
+    Ask,
+    Panel(&'static str),
 }
 
 #[derive(PartialEq, Eq)]
@@ -194,6 +197,15 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
                             out.push(OpenRequest::VpnImport(import));
                         }
                     }
+                    continue;
+                }
+                if let Some(row) = match u.host_str() {
+                    Some("ask") => Some(OpenRequest::Ask),
+                    Some("torrents") => Some(OpenRequest::Panel("torrents")),
+                    Some("connect") => Some(OpenRequest::Panel("vpn")),
+                    _ => None,
+                } {
+                    out.push(row);
                     continue;
                 }
                 let path = match u.host_str() {
@@ -326,5 +338,7 @@ mod tests {
         assert!(matches!(r[0], OpenRequest::Magnet(_)));
         assert!(matches!(r[1], OpenRequest::TorrentFile(_)));
         assert_eq!(r[2], OpenRequest::SitePath("/c/feed".into()));
+        let rows = parse_args(["app".into(), "vvvion://ask".into(), "vvvion://torrents".into(), "vvvion://open/?place=chat".into()]);
+        assert_eq!(rows, [OpenRequest::Ask, OpenRequest::Panel("torrents"), OpenRequest::SitePath("/?place=chat".into())]);
     }
 }

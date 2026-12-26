@@ -12,6 +12,9 @@ mod app_settings;
 mod autoupdate;
 mod chrome;
 mod commands;
+mod desk;
+#[cfg(target_os = "linux")]
+mod peer;
 mod downloads;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod legacy;
@@ -19,6 +22,8 @@ mod nav;
 mod taskbar;
 mod vpn;
 mod winstate;
+#[cfg(windows)]
+mod jump_list;
 #[cfg(windows)]
 mod windows_webview;
 #[cfg(target_os = "linux")]
@@ -42,8 +47,18 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use vvvion_torrent::Engine;
 
-pub const SIDEBAR_WIDE: f64 = 76.0;
-pub const SIDEBAR_COMPACT: f64 = 60.0;
+const SIDEBAR_WIDE: f64 = 216.0;
+const SIDEBAR_COMPACT: f64 = 64.0;
+/// In a window narrower than this the site needs the room more than the names of the sections do.
+const SIDEBAR_ROOM: f64 = 1040.0;
+
+/// Only icons in the side menu, by choice or for lack of room.
+pub fn compact(chosen: bool, width: f64) -> bool {
+    chosen || width < SIDEBAR_ROOM
+}
+fn sidebar_width(chosen: bool, width: f64) -> f64 {
+    if compact(chosen, width) { SIDEBAR_COMPACT } else { SIDEBAR_WIDE }
+}
 
 /// Script injected into vvvion.space pages (main frame only). It never reads cookies
 /// or page data; it only forwards a few user gestures to the desktop shell.
@@ -103,7 +118,7 @@ pub fn layout(app: &AppHandle) {
     let size = size.to_logical::<f64>(scale);
     let state = app.state::<AppState>();
     let native = state.mode.lock().as_str() == "native";
-    let sidebar = if state.settings.lock().sidebar_compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDE };
+    let sidebar = sidebar_width(state.settings.lock().sidebar_compact, size.width);
     // fullscreen hides the title bar; otherwise everything starts below it
     let top = if win.is_fullscreen().unwrap_or(false) { 0.0 } else { chrome::TITLEBAR_H };
     #[cfg(target_os = "linux")]
@@ -185,6 +200,11 @@ pub fn handle_open(app: &AppHandle, req: OpenRequest) {
         }
         OpenRequest::SitePath(p) => {
             commands::navigate_site(app, &p);
+        }
+        OpenRequest::Ask => commands::ask(app),
+        OpenRequest::Panel(panel) => {
+            set_mode(app, "native");
+            let _ = app.emit_to("shell", "show-panel", panel);
         }
     }
 }
@@ -284,7 +304,11 @@ fn tray_action(app: &AppHandle, action: &str) -> Result<(), String> {
             show_main(app);
             commands::ask(app);
         }
-        "vpn" | "torrents" => {
+        "messages" => {
+            show_main(app);
+            commands::navigate_site(app, "/?place=chat");
+        }
+        "vpn" | "torrents" | "downloads" | "settings" => {
             show_main(app);
             set_mode(app, "native");
             let _ = app.emit_to("shell", "show-panel", action);
@@ -306,7 +330,7 @@ fn tray_action(app: &AppHandle, action: &str) -> Result<(), String> {
 #[cfg(windows)]
 const TRAY_WIDTH: f64 = 320.0;
 #[cfg(windows)]
-const TRAY_HEIGHT: f64 = 362.0;
+const TRAY_HEIGHT: f64 = 446.0;
 
 #[cfg(windows)]
 fn build_tray_popup(app: &AppHandle) -> tauri::Result<()> {
@@ -364,18 +388,18 @@ fn show_tray_popup(app: &AppHandle, position: tauri::PhysicalPosition<f64>) {
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Открыть VVVion Space", true, None::<&str>)?;
-    let ask = MenuItem::with_id(app, "ask", "Новый вопрос", true, None::<&str>)?;
-    let torrents = MenuItem::with_id(app, "torrents", "VVVion Torrents", true, None::<&str>)?;
-    let play = MenuItem::with_id(app, "media-toggle", "Пауза / воспроизведение", true, None::<&str>)?;
-    let next = MenuItem::with_id(app, "media-next", "Следующий трек", true, None::<&str>)?;
-    let prev = MenuItem::with_id(app, "media-prev", "Предыдущий трек", true, None::<&str>)?;
-    let vpn_item = MenuItem::with_id(app, "vpn", "Connect", true, None::<&str>)?;
-    let full = MenuItem::with_id(app, "fullscreen", "Во весь экран (F11)", true, None::<&str>)?;
-    let sep = PredefinedMenuItem::separator(app)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &ask, &torrents, &vpn_item, &full, &sep, &play, &next, &prev, &sep2, &quit_item])?;
+    let row = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+    // The same rows in the same order as in the window of the tray on Windows (src/tray.tsx).
+    let open = row("open", "Открыть VVVion Space")?;
+    let track = MenuItem::with_id(app, "track", "Музыка не играет", false, None::<&str>)?;
+    let (play, next, prev) = (row("media-toggle", "Играть")?, row("media-next", "Следующий трек")?, row("media-prev", "Предыдущий трек")?);
+    let (ask, messages) = (row("ask", "Новый вопрос")?, row("messages", "Сообщения")?);
+    let (vpn_item, torrents, downloads) = (row("vpn", "Connect")?, row("torrents", "Торренты")?, row("downloads", "Загрузки")?);
+    let (settings, updates, quit_item) = (row("settings", "Настройки")?, row("updates", "Обновления")?, row("quit", "Выйти")?);
+    let line = || PredefinedMenuItem::separator(app);
+    let menu = Menu::with_items(app, &[
+        &open, &line()?, &track, &play, &next, &prev, &line()?, &ask, &messages, &vpn_item, &torrents, &downloads, &line()?, &settings, &updates, &quit_item,
+    ])?;
     #[cfg(windows)]
     let popup_ready = build_tray_popup(app).map_err(|e| tracing::warn!("tray popup: {e}")).is_ok();
     #[cfg(not(windows))]
@@ -406,6 +430,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
+    if !popup_ready {
+        desk::keep_rows(app, desk::TrayRows { messages, track, play, next, prev, vpn: vpn_item, updates });
+    }
     Ok(())
 }
 
@@ -419,6 +446,8 @@ pub fn quit(app: &AppHandle) {
     chrome::track(app, true);
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
+        #[cfg(target_os = "linux")]
+        peer::close();
         vpn::commands::shutdown(&app2).await;
         if autoupdate::automatic_enabled(&app2) && autoupdate::has_ready(&app2) {
             notify(
@@ -436,12 +465,20 @@ pub fn quit(app: &AppHandle) {
     });
 }
 
+/// Linux: the web engine has no WebRTC, so a small program next to this one carries the sound and the picture of a call.
+fn own_calls() -> bool {
+    #[cfg(target_os = "linux")]
+    return peer::program().is_some();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
 fn site_webview(app: &AppHandle, url: url::Url) -> WebviewBuilder<tauri::Wry> {
     let nav_app = app.clone();
     let win_app = app.clone();
     let dl_app = app.clone();
     WebviewBuilder::new("site", WebviewUrl::External(url))
-        .initialization_script(SITE_INIT_JS.replace("__VV_DESKTOP_VERSION__", &app.package_info().version.to_string()).replace("__VV_DESKTOP_PLATFORM__", std::env::consts::OS))
+        .initialization_script(SITE_INIT_JS.replace("__VV_DESKTOP_VERSION__", &app.package_info().version.to_string()).replace("__VV_DESKTOP_PLATFORM__", std::env::consts::OS).replace("__VV_DESKTOP_PEER__", if own_calls() { "1" } else { "" }))
         .zoom_hotkeys_enabled(true)
         .disable_drag_drop_handler() // the site handles its own drag & drop uploads
         .on_navigation(move |url| match nav::decide(url) {
@@ -688,13 +725,15 @@ pub fn run() {
             commands::app_quit,
             commands::app_pick_folder,
             commands::site_go,
-            commands::site_reload,
-            commands::site_history,
             commands::set_view_mode,
             commands::window_control,
             commands::window_state,
             commands::media_control,
             commands::media_state,
+            desk::header_action,
+            desk::site_bars,
+            desk::site_call,
+            desk::tray_state,
             commands::downloads_list,
             commands::downloads_open,
             commands::downloads_reveal,
@@ -734,7 +773,7 @@ pub fn run() {
             let opens = nav::parse_args(args);
             let start_path = settings.last_path.clone();
             let zoom = settings.zoom;
-            let compact = settings.sidebar_compact;
+            let narrow = settings.sidebar_compact;
             let magnet_handler = settings.magnet_handler;
             let media_keys = settings.global_media_keys;
             let quick_key = settings.quick_key.clone();
@@ -742,6 +781,7 @@ pub fn run() {
             let downloads = Downloads::open(data_dir.join("downloads.json"));
             app.manage(autoupdate::Pending::default());
             app.manage(chrome::Chrome::default());
+            app.manage(desk::Desk::default());
             if vpn::recover(&data_dir).is_err() {
                 tracing::warn!("Could not restore VPN system proxy");
             }
@@ -777,7 +817,7 @@ pub fn run() {
             // last size / position clamped to a visible monitor; maximized on the first launch
             chrome::restore(&handle, &window);
             let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
-            let sidebar = if compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDE };
+            let sidebar = sidebar_width(narrow, size.width);
             // The site starts blank so the UA is set before its first request.
             let start_url: url::Url = format!("{}{}", nav::SITE_ORIGIN, start_path)
                 .parse()
@@ -819,6 +859,10 @@ pub fn run() {
             }
 
             build_tray(&handle)?;
+            #[cfg(windows)]
+            if let Err(error) = jump_list::write(&handle.config().identifier) {
+                tracing::warn!("jump list: {error}");
+            }
             start_engine(&handle);
             vpn::commands::watch(&handle);
             taskbar::watch(&handle);
@@ -867,7 +911,12 @@ pub fn run() {
                 chrome::track(app, false);
             }
             WindowEvent::Moved(_) => chrome::track(window.app_handle(), false),
-            WindowEvent::Focused(_) => chrome::broadcast(window.app_handle()),
+            WindowEvent::Focused(focused) => {
+                chrome::broadcast(window.app_handle());
+                if *focused {
+                    desk::settle(window.app_handle());
+                }
+            }
             WindowEvent::CloseRequested { api, .. } => {
                 let app = window.app_handle();
                 chrome::track(app, true);
@@ -900,4 +949,16 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_side_menu_gives_way_in_a_narrow_window() {
+        assert_eq!(sidebar_width(false, 1280.0), SIDEBAR_WIDE);
+        assert_eq!(sidebar_width(false, 960.0), SIDEBAR_COMPACT, "half of a full HD screen");
+        assert_eq!(sidebar_width(true, 1920.0), SIDEBAR_COMPACT, "the choice of the person");
+    }
 }
