@@ -401,7 +401,9 @@ static gboolean build(int opus, int vp8)
   g_signal_connect(rtc, "notify::connection-state", G_CALLBACK(on_state), NULL);
   g_autoptr(GArray) lines = NULL;
   g_signal_emit_by_name(rtc, "get-transceivers", &lines);
-  for (guint i = 0; lines && i < lines->len; i++) g_object_set(g_array_index(lines, GstWebRTCRTPTransceiver *, i), "do-nack", TRUE, NULL);
+  /* Lost packets are asked for again only for the picture: for the voice Opus repairs them itself, and a second number for it
+     would collide with the number of the picture on the common path. */
+  if (lines && lines->len > 1) g_object_set(g_array_index(lines, GstWebRTCRTPTransceiver *, 1), "do-nack", TRUE, NULL);
   g_timeout_add_seconds(2, measure, NULL);
   if (gst_element_set_state(pipe_, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) return FALSE;
   return TRUE;
