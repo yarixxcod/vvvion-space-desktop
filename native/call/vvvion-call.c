@@ -21,6 +21,8 @@
 
 #define WIDTH 960
 #define HEIGHT 540
+/* GStreamer gives 96 to the repair of the picture without looking whether it is taken. */
+#define VP8 100
 #define BITRATE_MOST 1100000
 #define BITRATE_LEAST 150000
 
@@ -380,12 +382,13 @@ static gboolean build(int opus, int vp8)
     ? "pulsesrc name=micro client-name=\"VVVion Space\" stream-properties=\"props,media.role=phone,filter.want=echo-cancel\"" : "autoaudiosrc name=micro";
   const char *out = testing ? "fakesink sync=true" : has("pulsesink") ? "pulsesink name=speaker client-name=\"VVVion Space\" stream-properties=\"props,media.role=phone\"" : "autoaudiosink name=speaker";
   g_autofree char *text = g_strdup_printf(
+    /* The encoder counts in 90000ths: otherwise it would keep the two frames a second of the dark picture for the camera too. */
     /* What is heard goes through one mixer from the start, so the echo canceller always knows what the speakers play. */
     "audiotestsrc is-live=true wave=silence ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! audiomixer name=ear_mix ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! %s queue ! %s "
     "%s ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! %s volume name=mic ! queue ! opusenc audio-type=voice inband-fec=true packet-loss-percentage=8 bitrate=32000 ! "
     "rtpopuspay pt=%d ! application/x-rtp,media=audio,encoding-name=OPUS,clock-rate=48000,encoding-params=(string)2,payload=%d ! rtc.sink_0 "
     "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=%d,height=%d,framerate=2/1,pixel-aspect-ratio=1/1 ! eye.sink_0 "
-    "input-selector name=eye ! queue max-size-buffers=2 leaky=downstream ! vp8enc name=pen deadline=1 cpu-used=8 threads=2 end-usage=cbr target-bitrate=%d keyframe-max-dist=120 ! "
+    "input-selector name=eye ! queue max-size-buffers=2 leaky=downstream ! vp8enc name=pen timebase=1/90000 deadline=1 cpu-used=8 threads=2 end-usage=cbr target-bitrate=%d keyframe-max-dist=120 ! "
     "rtpvp8pay pt=%d picture-id-mode=2 ! application/x-rtp,media=video,encoding-name=VP8,clock-rate=90000,payload=%d ! rtc.sink_1 "
     "webrtcbin name=rtc bundle-policy=max-bundle latency=80",
     clean ? "webrtcechoprobe name=ear !" : "", out, mic, clean ? "webrtcdsp probe=ear !" : "", opus, opus, WIDTH, HEIGHT, bitrate, vp8, vp8);
@@ -436,7 +439,7 @@ static void take_remote(const char *type, const char *text)
   gboolean offer = g_strcmp0(type, "offer") == 0;
   GstSDPMessage *sdp = NULL;
   if (gst_sdp_message_new_from_text(text, &sdp) != GST_SDP_OK) { say_error("Описание звонка не читается"); return; }
-  if (offer && !pipe_ && !build(payload_of(sdp, "audio", "opus", 111), payload_of(sdp, "video", "VP8", 96))) {
+  if (offer && !pipe_ && !build(payload_of(sdp, "audio", "opus", 111), payload_of(sdp, "video", "VP8", VP8))) {
     gst_sdp_message_free(sdp);
     say_error("Звук недоступен");
     return;
@@ -484,7 +487,7 @@ static void obey(const char *line)
     /* GStreamer cannot restart an old connection in another network: the page hears about it and ends the call honestly. */
     if (rtc) return;
     gboolean camera = asking_lens;
-    if (!build(111, 96)) { say_error("Звук недоступен"); return; }
+    if (!build(111, VP8)) { say_error("Звук недоступен"); return; }
     if (camera) { quiet = TRUE; light(FALSE); }
     g_signal_emit_by_name(rtc, "create-offer", NULL, gst_promise_new_with_change_func(on_described, (gpointer)"offer", NULL));
   } else if (!g_strcmp0(name, "remote")) {
