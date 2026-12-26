@@ -306,7 +306,7 @@ static void drop_lens(void)
   gst_bin_remove(GST_BIN(pipe_), lens);
   lens = NULL;
 }
-static gint lens_out, pen_in, pen_out; /* for the test only */
+static gint lens_out, eye_out, pen_in, pen_out; /* for the test only */
 static GstPadProbeReturn count(GstPad *pad, GstPadProbeInfo *info, gpointer into)
 {
   (void)pad; (void)info;
@@ -328,6 +328,8 @@ static gboolean lens_lit(gpointer nothing)
     g_object_get(eye, "active-pad", &now, NULL);
     g_printerr("lens %s of %s: %s\n", GST_PAD_NAME(now), GST_PAD_NAME(lens_pad), text ? text : "no caps");
     g_autoptr(GstElement) pen = gst_bin_get_by_name(GST_BIN(pipe_), "pen");
+    g_autoptr(GstPad) seen_out = gst_element_get_static_pad(eye, "src");
+    gst_pad_add_probe(seen_out, GST_PAD_PROBE_TYPE_BUFFER, count, &eye_out, NULL);
     g_autoptr(GstPad) in = gst_element_get_static_pad(pen, "sink"), out = gst_element_get_static_pad(pen, "src");
     gst_pad_add_probe(in, GST_PAD_PROBE_TYPE_BUFFER, count, &pen_in, NULL);
     gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, count, &pen_out, NULL);
@@ -407,7 +409,7 @@ static gboolean build(int opus, int vp8)
     "%s ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! %s volume name=mic ! queue ! opusenc audio-type=voice inband-fec=true packet-loss-percentage=8 bitrate=32000 ! "
     "rtpopuspay pt=%d ! application/x-rtp,media=audio,encoding-name=OPUS,clock-rate=48000,encoding-params=(string)2,payload=%d ! rtc.sink_0 "
     "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=%d,height=%d,framerate=2/1,pixel-aspect-ratio=1/1 ! eye.sink_0 "
-    "input-selector name=eye ! queue max-size-buffers=2 leaky=downstream ! vp8enc name=pen timebase=1/90000 deadline=1 cpu-used=8 threads=2 end-usage=cbr target-bitrate=%d keyframe-max-dist=120 ! "
+    "input-selector name=eye sync-streams=false ! queue max-size-buffers=2 leaky=downstream ! vp8enc name=pen timebase=1/90000 deadline=1 cpu-used=8 threads=2 end-usage=cbr target-bitrate=%d keyframe-max-dist=120 ! "
     "rtpvp8pay pt=%d picture-id-mode=2 ! application/x-rtp,media=video,encoding-name=VP8,clock-rate=90000,payload=%d ! rtc.sink_1 "
     "webrtcbin name=rtc bundle-policy=max-bundle latency=80",
     clean ? "webrtcechoprobe name=ear !" : "", out, mic, clean ? "webrtcdsp probe=ear !" : "", opus, opus, WIDTH, HEIGHT, bitrate, vp8, vp8);
@@ -552,7 +554,7 @@ int main(int argc, char **argv)
   g_io_add_watch(input, G_IO_IN | G_IO_HUP | G_IO_ERR, on_input, NULL);
   g_main_loop_run(loop);
   if (pipe_) gst_element_set_state(pipe_, GST_STATE_NULL);
-  if (testing) g_printerr("lens %d, encoder %d -> %d\n", lens_out, pen_in, pen_out);
+  if (testing) g_printerr("lens %d, selector %d, encoder %d -> %d\n", lens_out, eye_out, pen_in, pen_out);
   if (testing) g_printerr("HEARD %d SEEN %d\n", g_atomic_int_get(&heard), g_atomic_int_get(&seen));
   return 0;
 }
