@@ -12,15 +12,22 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const lock = JSON.parse(await readFile(join(root, `src-tauri/sidecar/sing-box${linux ? ".linux" : ""}.lock.json`)));
 const target = join(root, linux ? "src-tauri/binaries/linux/sing-box" : "src-tauri/binaries/sing-box-x86_64-pc-windows-msvc.exe");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+/** GitHub sometimes answers 503 for a moment. What arrives is checked by its SHA-256 anyway. */
+async function get(url, what) {
+  for (let turn = 1; ; turn += 1) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(120_000) }).catch((error) => ({ ok: false, status: error.message }));
+    if (response.ok) return Buffer.from(await response.arrayBuffer());
+    if (turn === 5) throw new Error(`${what} download failed (HTTP ${response.status})`);
+    await new Promise((go) => setTimeout(go, turn * 5_000));
+  }
+}
 const rules = JSON.parse(await readFile(join(root, "src-tauri/sidecar/rules.lock.json")));
 const ruleDir = join(root, "src-tauri/sidecar/vpn-rules");
 await mkdir(ruleDir, { recursive: true });
 await Promise.all(rules.map(async (rule) => {
   const path = join(ruleDir, rule.name);
   if (await readFile(path).then((bytes) => hash(bytes) === rule.sha256, () => false)) return;
-  const response = await fetch(rule.url, { signal: AbortSignal.timeout(120_000) });
-  if (!response.ok) throw new Error(`Rule download failed (HTTP ${response.status})`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await get(rule.url, "Rule");
   if (hash(bytes) !== rule.sha256) throw new Error(`Routing rules SHA-256 mismatch: ${rule.name}`);
   await writeFile(path, bytes);
 }));
@@ -29,9 +36,7 @@ if (await readFile(target).then((bytes) => hash(bytes) === lock.exe_sha256, () =
 const staging = await mkdtemp(join(tmpdir(), "vvvion-sing-box-"));
 try {
   const archive = join(staging, linux ? "sing-box.tar.gz" : "sing-box.zip");
-  const response = await fetch(lock.url, { signal: AbortSignal.timeout(120_000) });
-  if (!response.ok) throw new Error(`sing-box download failed (HTTP ${response.status})`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await get(lock.url, "sing-box");
   if (hash(bytes) !== lock.sha256) throw new Error("sing-box archive SHA-256 mismatch");
   await writeFile(archive, bytes);
   execFileSync(linux ? "tar" : "tar.exe", ["-xf", archive, "-C", staging], { stdio: "inherit" });

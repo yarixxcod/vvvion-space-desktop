@@ -243,10 +243,8 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
             if duplicate_notification(&id) {
                 return Ok(());
             }
-            if only_when_background {
-                if crate::desk::in_front(&app) {
-                    return Ok(());
-                }
+            if only_when_background && crate::desk::in_front(&app) {
+                return Ok(());
             }
             if !notify_allowed() {
                 return Err("слишком много уведомлений".into());
