@@ -64,7 +64,7 @@ const tell = (word) => fetch("/in", { method: "POST", body: JSON.stringify(word)
 const pc = new RTCPeerConnection({ bundlePolicy: "max-bundle" });
 pc.onicecandidate = (event) => { if (event.candidate?.candidate) tell({ op: "ice", candidate: event.candidate.candidate, index: event.candidate.sdpMLineIndex }); };
 const there = new MediaStream(), film = document.createElement("video");
-film.muted = true; film.autoplay = true; document.documentElement.append(film);
+film.autoplay = true; document.documentElement.append(film);
 pc.ontrack = (event) => { there.addTrack(event.track); film.srcObject = there; };
 (async () => {
   const own = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
