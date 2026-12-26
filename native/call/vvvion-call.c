@@ -395,17 +395,25 @@ static gboolean on_bus(GstBus *bus, GstMessage *message, gpointer nothing)
   return TRUE;
 }
 
+/* Inside of webrtcbin every packet waits until the speakers would play it. A call must not wait: what is ready goes out at once. */
+static void on_inner(GstBin *bin, GstBin *inner, GstElement *element, gpointer nothing)
+{
+  (void)bin; (void)inner; (void)nothing;
+  GstElementFactory *made = gst_element_get_factory(element);
+  if (made && !g_strcmp0(GST_OBJECT_NAME(made), "clocksync")) g_object_set(element, "sync", FALSE, NULL);
+}
+
 static gboolean build(int opus, int vp8)
 {
   gboolean clean = has("webrtcdsp") && has("webrtcechoprobe");
   const char *mic = testing ? "audiotestsrc is-live=true wave=ticks" : has("pulsesrc")
     /* Without our own echo canceller the sound server is asked for one. */
-    ? "pulsesrc name=micro client-name=\"VVVion Space\" stream-properties=\"props,media.role=phone,filter.want=echo-cancel\"" : "autoaudiosrc name=micro";
-  const char *out = testing ? "fakesink sync=true" : has("pulsesink") ? "pulsesink name=speaker client-name=\"VVVion Space\" stream-properties=\"props,media.role=phone\"" : "autoaudiosink name=speaker";
+    ? "pulsesrc name=micro buffer-time=80000 latency-time=10000 client-name=\"VVVion Space\" stream-properties=\"props,media.role=phone,filter.want=echo-cancel\"" : "autoaudiosrc name=micro";
+  const char *out = testing ? "fakesink sync=true" : has("pulsesink") ? "pulsesink name=speaker buffer-time=80000 latency-time=10000 client-name=\"VVVion Space\" stream-properties=\"props,media.role=phone\"" : "autoaudiosink name=speaker";
   g_autofree char *text = g_strdup_printf(
     /* The encoder counts in 90000ths: otherwise it would keep the two frames a second of the dark picture for the camera too. */
     /* What is heard goes through one mixer from the start, so the echo canceller always knows what the speakers play. */
-    "audiotestsrc is-live=true wave=silence ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! audiomixer name=ear_mix ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! %s queue ! %s "
+    "audiotestsrc is-live=true wave=silence samplesperbuffer=480 ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! audiomixer name=ear_mix ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! %s queue ! %s "
     "%s ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! %s volume name=mic ! queue ! opusenc audio-type=voice inband-fec=true packet-loss-percentage=8 bitrate=32000 ! "
     "rtpopuspay pt=%d ! application/x-rtp,media=audio,encoding-name=OPUS,clock-rate=48000,encoding-params=(string)2,payload=%d ! rtc.sink_0 "
     "videotestsrc is-live=true pattern=black ! video/x-raw,format=I420,width=%d,height=%d,framerate=2/1,pixel-aspect-ratio=1/1 ! eye.sink_0 "
@@ -417,6 +425,11 @@ static gboolean build(int opus, int vp8)
   pipe_ = gst_parse_launch(text, &error);
   if (!pipe_ || error) { g_printerr("pipeline: %s\n", error ? error->message : ""); g_clear_object(&pipe_); return FALSE; }
   rtc = gst_bin_get_by_name(GST_BIN(pipe_), "rtc");
+  g_signal_connect(rtc, "deep-element-added", G_CALLBACK(on_inner), NULL);
+  g_autoptr(GstIterator) inside = gst_bin_iterate_all_by_element_factory_name(GST_BIN(rtc), "clocksync");
+  GValue found = G_VALUE_INIT;
+  while (gst_iterator_next(inside, &found) == GST_ITERATOR_OK) { g_object_set(g_value_get_object(&found), "sync", FALSE, NULL); g_value_reset(&found); }
+  g_value_unset(&found);
   use_servers();
   g_autoptr(GstBus) bus = gst_element_get_bus(pipe_);
   gst_bus_add_watch(bus, on_bus, NULL);
