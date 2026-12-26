@@ -201,6 +201,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
                 }
                 if let Some(row) = match u.host_str() {
                     Some("ask") => Some(OpenRequest::Ask),
+                    Some("messages") if u.path().len() < 2 => Some(OpenRequest::SitePath("/?place=chat".into())),
                     Some("torrents") => Some(OpenRequest::Panel("torrents")),
                     Some("connect") => Some(OpenRequest::Panel("vpn")),
                     _ => None,
@@ -338,7 +339,7 @@ mod tests {
         assert!(matches!(r[0], OpenRequest::Magnet(_)));
         assert!(matches!(r[1], OpenRequest::TorrentFile(_)));
         assert_eq!(r[2], OpenRequest::SitePath("/c/feed".into()));
-        let rows = parse_args(["app".into(), "vvvion://ask".into(), "vvvion://torrents".into(), "vvvion://open/?place=chat".into()]);
+        let rows = parse_args(["app".into(), "vvvion://ask".into(), "vvvion://torrents".into(), "vvvion://messages".into()]);
         assert_eq!(rows, [OpenRequest::Ask, OpenRequest::Panel("torrents"), OpenRequest::SitePath("/?place=chat".into())]);
     }
 }

@@ -21,7 +21,7 @@ Exec={{exec}} vvvion://ask
 [Desktop Action messages]
 Name=Messages
 Name[ru]=Сообщения
-Exec={{exec}} vvvion://open/?place=chat
+Exec={{exec}} vvvion://messages
 
 [Desktop Action torrents]
 Name=Torrents

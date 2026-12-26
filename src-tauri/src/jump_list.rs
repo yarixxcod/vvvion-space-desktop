@@ -8,7 +8,7 @@ use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink};
 
-const ROWS: [(&str, &str); 3] = [("Новый вопрос", "vvvion://ask"), ("Сообщения", "vvvion://open/?place=chat"), ("Торренты", "vvvion://torrents")];
+const ROWS: [(&str, &str); 3] = [("Новый вопрос", "vvvion://ask"), ("Сообщения", "vvvion://messages"), ("Торренты", "vvvion://torrents")];
 
 pub fn write(identifier: &str) -> Result<()> {
     let program = HSTRING::from(std::env::current_exe().unwrap_or_default().as_os_str());
