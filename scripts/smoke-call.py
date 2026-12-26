@@ -4,7 +4,7 @@ import json, os, queue, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROGRAM = sys.argv[1]
-ENV = {**os.environ, "VVVION_CALL_TEST": "1"}
+ENV = {**os.environ, "VVVION_CALL_TEST": "1", "GST_DEBUG": "2", "GST_DEBUG_NO_COLOR": "1"}
 
 class Engine:
     def __init__(self):
@@ -56,7 +56,7 @@ def pair():
     time.sleep(4)
     a.tell(op="camera", on=False); assert a.until("camera", to(b))["on"] is False
     heard = a.end(), b.end()
-    assert heard[0][0] > 5 and heard[1][0] > 5 and heard[1][1] > 20, heard
+    assert heard[0][0] > 5 and heard[1][0] > 5 and heard[1][1] > 20, (heard, [row for row in offer["sdp"].splitlines() + answer["sdp"].splitlines() if row.startswith(("m=", "a=send", "a=recv", "a=inact", "a=rtpmap", "a=mid"))], "".join(a.errors)[-900:], "".join(b.errors)[-900:])
     print("two engines:", heard, flush=True)
 
 PAGE = """<!doctype html><script>

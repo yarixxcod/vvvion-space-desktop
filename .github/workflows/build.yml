@@ -219,7 +219,7 @@ jobs:
           mkdir -p src-tauri/binaries/linux
           gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -fstack-protector-strong -D_FORTIFY_SOURCE=2 native/call/vvvion-call.c -o src-tauri/binaries/linux/vvvion-call \
             $(pkg-config --cflags --libs gstreamer-1.0 gstreamer-webrtc-1.0 gstreamer-sdp-1.0 gtk+-3.0 json-glib-1.0) -Wl,-z,relro,-z,now
-          timeout 240 python3 scripts/smoke-call.py src-tauri/binaries/linux/vvvion-call > /tmp/call.log 2>&1 || { echo "::error title=calls::$(tail -c 1500 /tmp/call.log | tr '\r\n' '  ')"; exit 1; }
+          timeout 240 python3 scripts/smoke-call.py src-tauri/binaries/linux/vvvion-call > /tmp/call.log 2>&1 || { echo "::error title=calls::$(tail -c 3800 /tmp/call.log | tr '\r\n' '  ')"; exit 1; }
           cat /tmp/call.log
       - run: npm ci
       - name: Fetch verified sing-box

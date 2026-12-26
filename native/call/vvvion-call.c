@@ -156,6 +156,7 @@ static void on_track(GstElement *from, GstPad *pad, gpointer nothing)
   if (!caps) caps = gst_pad_query_caps(pad, NULL);
   const char *media = caps && gst_caps_get_size(caps) ? gst_structure_get_string(gst_caps_get_structure(caps, 0), "media") : NULL;
   gboolean voice = g_strcmp0(media, "audio") == 0;
+  if (testing) g_printerr("track %s\n", media ? media : "?");
   gboolean show = !voice && has_screen && has("gtksink");
   g_autoptr(GError) error = NULL;
   GstElement *bin = gst_parse_bin_from_description(voice
