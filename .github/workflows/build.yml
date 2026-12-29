@@ -147,9 +147,8 @@ jobs:
           function Tap($x, $y) { [W.U]::SetCursorPos($x, $y) | Out-Null; [W.U]::mouse_event(2, 0, 0, 0, 0); [W.U]::mouse_event(4, 0, 0, 0, 0) }
           New-Item -ItemType Directory -Force shots | Out-Null
           $app = Start-Process target/release/vvvion-space-desktop.exe -PassThru
-          Start-Sleep 35; Shot site
-          Tap 27 22; Start-Sleep 3; Shot menu
-          Tap 27 700; Start-Sleep 4; Shot settings
+          Start-Sleep 35; Shot home
+          foreach ($one in @(@(90, 382, "services", 6), @(90, 414, "storage", 4), @(90, 604, "connect", 4), @(90, 350, "site", 12), @(27, 22, "menu", 3))) { Tap $one[0] $one[1]; Start-Sleep $one[3]; Shot $one[2] }
           if ($app.HasExited) { Write-Host "::error title=Windows::the program ended by itself with $($app.ExitCode)" }
           Stop-Process $app -Force -ErrorAction SilentlyContinue
           cd shots; git init -q; git add .; git -c user.name=ci -c user.email=ci@vvvion.space commit -qm $env:GITHUB_SHA; git push -qf $env:PUSH HEAD:ci/shots-windows
@@ -298,7 +297,7 @@ jobs:
         run: timeout 180 python3 scripts/smoke-tun.py
       - name: The app on a virtual screen
         run: |
-          timeout 240 xvfb-run -a -s "-screen 0 1280x820x24" dbus-run-session -- bash -c 'openbox & sleep 1; scripts/smoke-linux.sh'
+          timeout 300 xvfb-run -a -s "-screen 0 1280x820x24" dbus-run-session -- bash -c 'openbox & sleep 1; scripts/smoke-linux.sh'
       - name: Pictures of the program
         if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/')
         env:

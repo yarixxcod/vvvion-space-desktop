@@ -18,10 +18,14 @@ trap 'echo "--- app log"; tail -n 60 /tmp/app.log' EXIT
 sleep 30
 kill -0 "$app"
 xdotool search --name "VVVion Space" || true
-shot site
-# The gear and the shield of the sidebar: panels of the app cover the site.
-xdotool mousemove 90 636 click 1; sleep 4; shot connect
-xdotool mousemove 90 791 click 1; sleep 4; shot settings
+# The first section is drawn by the program itself; the server of the apps answers a guest too.
+shot home
+xdotool mousemove 90 382 click 1; sleep 6; shot services
+xdotool mousemove 90 604 click 1; sleep 4; shot connect
+xdotool mousemove 90 784 click 1; sleep 4; shot settings
+# The way in, from the header.
+xdotool mousemove 1110 30 click 1; sleep 4; shot login
+xdotool mousemove 90 350 click 1; sleep 12; shot site
 kill -0 "$app"
 # A second start hands over to the first one.
 timeout 20 vvvion-space-desktop "vvvion://open/c/apps" || true
