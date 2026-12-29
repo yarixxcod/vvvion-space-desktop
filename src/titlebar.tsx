@@ -1,3 +1,4 @@
+import "@fontsource-variable/wix-madefor-text";
 import { StrictMode, useEffect, useState, type MouseEvent as RMouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { emitTo } from "@tauri-apps/api/event";

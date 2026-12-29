@@ -65,3 +65,9 @@ window.VvvionDesktop: {
 * События от программы: `vv-native-act` (`search`, `back`, `account`) и `vv-call-act` (`answer`, `answer-voice`, `end`, `microphone`, `open`).
 * `peer(op)` и событие `vv-peer` — движок звонков для Linux, см. начало `native/call/vvvion-call.c`. Микрофон и камера включаются
   после вопроса пользователю, как и в самой странице.
+
+## Добавлено в 1.0.0
+
+* Событие `vv-call-act` получило действие `dial` с полями `room` и `video`: программа просит сайт позвонить в этот диалог.
+  Старый сайт его не знает, тогда программа открывает `/messages/<room>`.
+* Разделы, которые рисует сама программа, работают через `https://backend.vvvion.space/api/mobile/v1`, см. `src-tauri/src/wire.rs`.

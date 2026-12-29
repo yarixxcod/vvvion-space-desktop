@@ -148,7 +148,7 @@ jobs:
           New-Item -ItemType Directory -Force shots | Out-Null
           $app = Start-Process target/release/vvvion-space-desktop.exe -PassThru
           Start-Sleep 35; Shot home
-          foreach ($one in @(@(90, 382, "services", 6), @(90, 414, "storage", 4), @(90, 604, "connect", 4), @(90, 350, "site", 12), @(27, 22, "menu", 3))) { Tap $one[0] $one[1]; Start-Sleep $one[3]; Shot $one[2] }
+          foreach ($one in @(@(31, 347, "services", 6), @(31, 380, "storage", 4), @(31, 563, "connect", 4), @(31, 315, "site", 12), @(31, 683, "settings", 5))) { Tap $one[0] $one[1]; Start-Sleep $one[3]; Shot $one[2] }
           if ($app.HasExited) { Write-Host "::error title=Windows::the program ended by itself with $($app.ExitCode)" }
           Stop-Process $app -Force -ErrorAction SilentlyContinue
           cd shots; git init -q; git add .; git -c user.name=ci -c user.email=ci@vvvion.space commit -qm $env:GITHUB_SHA; git push -qf $env:PUSH HEAD:ci/shots-windows

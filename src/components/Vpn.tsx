@@ -4,9 +4,6 @@ import { api, on, type VpnAccountState, type VpnAccountStatus, type VpnProfile, 
 import { bytes, speed } from "../format";
 import { Icon } from "./Icon";
 import { Group, Item, NumItem, Segmented, ToggleItem } from "./Settings";
-import "@fontsource-variable/exo-2";
-import "@fontsource-variable/wix-madefor-text";
-import "@fontsource-variable/jetbrains-mono";
 import "./vpn.css";
 
 const empty = { connected: false, reconnecting: false, selected: "auto", active: null, uptime: 0, error: null, mode: "systemProxy" as const, phase: "off" as const };
