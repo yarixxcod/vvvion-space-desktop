@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fileIcon } from "./ai";
-import { askFor, Bones, Button, Card, Chips, copy, count, cx, day, Empty, fail, Icon, Img, Key, Line, Page, pickFiles, Sheet, size, sure, Tabs, toast, Trouble, useMenu, Viewer, vubles, when, type Shown } from "./kit";
+import { askFor, Bones, Button, Card, Chips, copy, count, cx, day, Empty, fail, Icon, Img, Key, Line, Page, pickFiles, Sheet, size, sure, Tabs, time, toast, Trouble, useMenu, Viewer, vubles, when, type Shown } from "./kit";
 import type { Go } from "./route";
 import { filesOf, patiently } from "./upload";
 import { get, post, q, save, send, uid, useLoad, useStored, WireError, words } from "./wire";
@@ -26,7 +26,7 @@ export function StorageSection({ go, start }: { go: Go; start?: string }) {
   useEffect(() => { setFound(null); const text = find.trim(); if (text.length < 2) return; let on = true; const timer = setTimeout(() => void get<{ items: Stored[] }>(`/storage?place=find&q=${q(text)}`).then((row) => { if (on) setFound(row.items); }).catch(fail), 260); return () => { on = false; clearTimeout(timer); }; }, [find]);
   const enter = (id: string | null) => { setFolder(id); setChosen(new Set()); setFilter("all"); };
   const rows = useMemo(() => {
-    const all = found ?? shelf?.items ?? [], list = all.filter((row) => filter === "all" || row.folder || sort(row) === filter), by = (a: Stored, b: Stored) => order === "name" ? a.name.localeCompare(b.name, "ru") : order === "size" ? b.size - a.size : order === "kind" ? sort(a).localeCompare(sort(b)) || a.name.localeCompare(b.name, "ru") : Date.parse(b.at) - Date.parse(a.at);
+    const all = found ?? shelf?.items ?? [], list = all.filter((row) => filter === "all" || row.folder || sort(row) === filter), by = (a: Stored, b: Stored) => order === "name" ? a.name.localeCompare(b.name, "ru") : order === "size" ? b.size - a.size : order === "kind" ? sort(a).localeCompare(sort(b)) || a.name.localeCompare(b.name, "ru") : time(b.at) - time(a.at);
     return [...list.filter((row) => row.folder).sort((a, b) => a.name.localeCompare(b.name, "ru")), ...list.filter((row) => !row.folder).sort(by)];
   }, [shelf, found, filter, order]);
   const ask = async (body: Record<string, unknown>, said?: string) => { try { const row = await post<Record<string, unknown>>("/storage", body); if (said) toast(said); await reload(); return row; } catch (error) { fail(error); await reload(); return null; } };

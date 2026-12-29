@@ -52,7 +52,7 @@ export function FeedSection({ go, open }: { go: Go; open?: string }) {
   }, [wall, more, filter, load]);
   useEffect(() => { const node = end.current; if (!node) return; const watch = new IntersectionObserver((all) => { if (all[0]?.isIntersecting) void next(); }, { rootMargin: "600px" }); watch.observe(node); return () => watch.disconnect(); }, [next]);
   const change = (id: string, look: (now: Post) => Post | null) => load.set((now) => ({ ...now, posts: now.posts.flatMap((one) => { const row = one.id === id ? look(one) : one; return row ? [row] : []; }) }));
-  if (open) return <><Thread id={open} go={go} onPerson={setPerson} onChange={change} />{person && <PersonSheet id={person} onClose={() => setPerson("")} onWrite={() => go({ at: "chat" })} />}</>;
+  if (open) return <><Thread id={open} go={go} onPerson={setPerson} onChange={change} />{person && <PersonSheet id={person} onClose={() => setPerson("")} />}</>;
   return (
     <Page size="narrow" title="Лента" actions={<Button look="main" icon="edit" onClick={() => setWriting(true)}>Написать</Button>}>
       <div className="row feed-tools"><div className="gf-box grow"><Icon name="search" size={18} /><input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Найти в ленте" aria-label="Найти в ленте" /></div><Key icon="tune" label="Отбор" on={narrow} onClick={() => setNarrow(!narrow)} /></div>
@@ -61,7 +61,7 @@ export function FeedSection({ go, open }: { go: Go; open?: string }) {
       {!wall ? load.error ? <Trouble error={load.error} retry={() => void load.reload()} onLogin={() => go({ at: "login" })} /> : <Bones rows={4} tall={170} /> : wall.posts.length ? <div className="posts">{wall.posts.map((one) => <PostCard key={one.id} post={one} onOpen={() => go({ at: "feed", id: one.id })} onChange={change} onPerson={setPerson} />)}</div> : <Empty icon="dynamic_feed" title={filter.q ? "Ничего не нашлось" : "Записей пока нет"} text={filter.q ? "Попробуйте другие слова." : "Напишите первую."} />}
       <div ref={end} className="feed-end">{more && <span className="spinner" />}</div>
       {writing && <Editor onClose={() => setWriting(false)} onDone={() => { setWriting(false); void load.reload(); }} />}
-      {person && <PersonSheet id={person} onClose={() => setPerson("")} onWrite={() => go({ at: "chat" })} />}
+      {person && <PersonSheet id={person} onClose={() => setPerson("")} />}
     </Page>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Avatar, Bones, Button, Card, Chips, count, cx, day, Empty, fail, Field, grouped, Icon, Img, Line, Page, Sheet, Title, toast, Trouble, vubles, when, copy } from "./kit";
+import { Avatar, Bones, Button, Card, Chips, count, cx, day, Empty, fail, Field, grouped, Icon, Img, Line, Page, Sheet, time, Title, toast, Trouble, vubles, when, copy } from "./kit";
 import { discountOf, foodCost, foodOf, type FoodId } from "./pet-core";
 import { openLink } from "./rich";
 import type { Go } from "./route";
@@ -111,7 +111,7 @@ export function ShopSection({ go, shelf }: { go: Go; shelf?: string }) {
         <div className={cx("wares", (id === "subs" || !SHELVES[id]) && "big")}>{all.filter((ware) => shelfOf(ware) === id).slice(0, shown === "all" ? 6 : 200).map((ware) => { const art = wareArt(ware), end = until(ware.sku); return (
           <button type="button" key={ware.sku} className="ware glass" onClick={() => setPick(ware)}>
             {ware.sku.startsWith("food:") ? <span className="ware-food"><img src={`/food/${ware.sku.slice(5)}.webp`} alt="" /></span> : art ? <Img src={art} className="ware-art" /> : <span className="ware-ico"><Icon name={/premium/.test(ware.sku) ? "workspace_premium" : /vpn|connect/.test(ware.sku) ? "shield_lock" : /mega|disk/.test(ware.sku) ? "cloud" : "shopping_bag"} size={34} /></span>}
-            <b>{ware.title}</b>{ware.note && <small>{ware.note}</small>}{end && Date.parse(end) > Date.now() && <span className="tag ok">до {day(end)}</span>}<span className="price">{grouped(ware.price)} <i>вуб.</i></span>
+            <b>{ware.title}</b>{ware.note && <small>{ware.note}</small>}{end && time(end) > Date.now() && <span className="tag ok">до {day(end)}</span>}<span className="price">{grouped(ware.price)} <i>вуб.</i></span>
           </button>); })}</div></section>)}
       {pick && (pick.sku.startsWith("food:") && foodOf(pick.sku.slice(5)) ? <FoodBuy food={{ id: pick.sku.slice(5) as FoodId, price: pick.price, joy: foodOf(pick.sku.slice(5))!.joy, count: 0 }} balance={balance ?? 0} onClose={() => setPick(null)} onTopup={() => go({ at: "bank", sub: "topup" })} onBought={() => { setPick(null); void load.reload(); }} />
         : <Sheet title={pick.title} onClose={() => setPick(null)} foot={pick.sku.startsWith("gift:") ? undefined : balance === null ? <Button look="main" onClick={() => go({ at: "login" })}>Войти</Button> : balance < pick.price ? <Button look="main" onClick={() => go({ at: "bank", sub: "topup" })}>Не хватает {vubles(pick.price - balance)}. Пополнить</Button> : <Button look="main" busy={busy} onClick={() => void buy(pick.sku)}>Купить за {vubles(pick.price)}</Button>}>{wareArt(pick) && <Img src={wareArt(pick)} className="ware-look" />}{pick.note && <p className="muted">{pick.note}</p>}{pick.sku.startsWith("gift:") && <GiftTo ware={pick} balance={balance ?? 0} onDone={() => { setPick(null); void load.reload(); }} />}</Sheet>)}

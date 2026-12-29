@@ -291,7 +291,8 @@ export const count = (n: number, one: string, few: string, many: string) => `${g
 export const grouped = (n: number) => Math.round(n).toLocaleString("ru-RU").replace(/\s/g, "\u00a0");
 export const vubles = (n: number) => count(n, "вубль", "вубля", "вублей");
 export const size = (bytes: number) => bytes < 1024 ? `${bytes} Б` : bytes < 1048576 ? `${(bytes / 1024).toFixed(0)} КБ` : bytes < 1073741824 ? `${(bytes / 1048576).toFixed(1).replace(".", ",")} МБ` : `${(bytes / 1073741824).toFixed(2).replace(".", ",")} ГБ`;
-export const time = (at: unknown) => { const n = typeof at === "number" ? at : Date.parse(String(at ?? "")); return Number.isFinite(n) ? n : 0; };
+/** Time as a number, as ISO or as PostgreSQL writes it: "2026-12-26 00:03:12.123456+00". Not every engine reads the last one. */
+export const time = (at: unknown) => { const n = typeof at === "number" ? at : Date.parse(String(at ?? "").replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)/, "$1T$2").replace(/(\.\d{3})\d+/, "$1").replace(/(T[\d:.]+[+-]\d\d)$/, "$1:00")); return Number.isFinite(n) ? n : 0; };
 export function when(at: unknown): string {
   const ms = time(at);
   if (!ms) return "";
