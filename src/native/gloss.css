@@ -121,3 +121,6 @@ input[type="range"]:not(.m3-slider) { appearance: none; width: 100%; height: 16p
 [data-system="linux"] :is(.sheet-back, .gmenu, .ctx, .modal-back) { backdrop-filter: none; }
 [data-system="linux"] { --sheet: #1b1826; } [data-system="linux"][data-theme="light"] { --sheet: #fbf9ff; }
 @media (prefers-reduced-motion: reduce) { .enter, .sheet, .gmenu, .notice, .toast { animation: none; } }
+/* On a white layer the light edge is not seen: controls get a violet one. */
+[data-theme="light"] :is(.gb:not(.main, .plain, .danger), .chip:not([aria-pressed="true"]), .gf-box:not(:focus-within), .gtabs, .steps-head, .file-g, .sources button, .ask-options button:not([aria-pressed="true"]), .voice-card:not(.on), .sw:not(.on)) { border-color: #4b2f8f24; }
+.vpn-panel .vpn-card { background: var(--glass); border: 1px solid var(--glass-line); border-top-color: var(--glass-edge); box-shadow: var(--lift); }
