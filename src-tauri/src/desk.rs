@@ -153,12 +153,14 @@ pub fn forget(app: &AppHandle) {
     set_bars(app, None);
 }
 
+/// The person looks at the window right now, whatever it shows.
+pub fn in_window(app: &AppHandle) -> bool {
+    app.get_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+}
+
 /// The person looks at the site right now.
 pub fn in_front(app: &AppHandle) -> bool {
-    let shown = app
-        .get_window("main")
-        .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
-    shown && app.state::<AppState>().mode.lock().as_str() == "site"
+    in_window(app) && app.state::<AppState>().mode.lock().as_str() == "site"
 }
 
 /// The person came to the window by themselves: the page rings there, the small window is not needed.
@@ -262,30 +264,22 @@ pub fn header_action(app: AppHandle, webview: Webview, action: String) -> Result
             let settings = state.settings.lock().clone();
             let _ = app.emit_to("shell", "settings-changed", settings);
         }
+        // The bundled UI knows its own way back; over the page these keys belong to the page.
+        "back" | "reload" if state.mode.lock().as_str() == "native" => {
+            let _ = app.emit_to("shell", "header", &action);
+        }
         "back" => {
-            let panel = state.mode.lock().as_str() == "native";
             let inner = app.state::<Desk>().bars.lock().as_ref().is_some_and(|bars| bars.back);
-            to_site(&app);
-            if panel {
-            } else if inner {
+            if inner {
                 dispatch(&app, "vv-native-act", "back");
-            } else if let Some(site) = app.get_webview("site") {
-                let _ = site.eval("history.back()");
+            } else {
+                let _ = app.emit_to("shell", "header", "leave");
             }
         }
         "reload" => commands::reload(&app),
-        "search" => {
-            to_site(&app);
-            dispatch(&app, "vv-native-act", "search");
-        }
-        "account" => {
-            let known = app.state::<Desk>().bars.lock().as_ref().is_some_and(|bars| bars.me.is_some());
-            if known {
-                to_site(&app);
-                dispatch(&app, "vv-native-act", "account");
-            } else {
-                commands::navigate_site(&app, "/?desktop=account");
-            }
+        "search" | "account" => {
+            set_mode(&app, "native");
+            let _ = app.emit_to("shell", "header", &action);
         }
         "call-open" | "call-answer" | "call-answer-voice" => {
             show_main(&app);

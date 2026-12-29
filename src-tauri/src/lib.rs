@@ -22,6 +22,7 @@ mod nav;
 mod taskbar;
 mod vpn;
 mod winstate;
+mod wire;
 #[cfg(windows)]
 mod jump_list;
 #[cfg(windows)]
@@ -202,9 +203,7 @@ pub fn handle_open(app: &AppHandle, req: OpenRequest) {
             let _ = app.emit_to("shell", "show-panel", "vpn");
             let _ = app.emit_to("shell", "vpn-import", ());
         }
-        OpenRequest::SitePath(p) => {
-            commands::navigate_site(app, &p);
-        }
+        OpenRequest::SitePath(p) => commands::open_path(app, &p),
         OpenRequest::Ask => commands::ask(app),
         OpenRequest::Panel(panel) => {
             set_mode(app, "native");
@@ -281,7 +280,7 @@ fn follow(app: &AppHandle, open: Open) {
     show_main(app);
     match open {
         Open::Main => {}
-        Open::Site(path) => commands::navigate_site(app, &path),
+        Open::Site(path) => commands::open_path(app, &path),
         Open::Panel(panel) => {
             set_mode(app, "native");
             let _ = app.emit_to("shell", "show-panel", panel);
@@ -310,7 +309,7 @@ fn tray_action(app: &AppHandle, action: &str) -> Result<(), String> {
         }
         "messages" => {
             show_main(app);
-            commands::navigate_site(app, "/?place=chat");
+            commands::open_path(app, "/?place=chat");
         }
         "vpn" | "torrents" | "downloads" | "settings" => {
             show_main(app);
@@ -341,7 +340,8 @@ fn build_tray_popup(app: &AppHandle) -> tauri::Result<()> {
     let popup = tauri::WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("tray.html".into()))
         .initialization_script("Object.freeze(Object.prototype);")
         .on_navigation(|url| {
-            matches!(url.scheme(), "tauri")
+            matches!(url.scheme(), "tauri" | wire::SCHEME)
+            || url.host_str() == Some("vvmedia.localhost")
                 || url.host_str() == Some("tauri.localhost")
                 || (cfg!(debug_assertions) && url.host_str() == Some("localhost"))
         })
@@ -610,7 +610,8 @@ fn local_webview(label: &str, page: &str) -> WebviewBuilder<tauri::Wry> {
         .initialization_script("Object.freeze(Object.prototype);")
         .on_navigation(|url| {
         // the bundled UI only; dev server only in debug builds
-        matches!(url.scheme(), "tauri")
+        matches!(url.scheme(), "tauri" | wire::SCHEME)
+            || url.host_str() == Some("vvmedia.localhost")
             || url.host_str() == Some("tauri.localhost")
             || (cfg!(debug_assertions) && url.host_str() == Some("localhost"))
     })
@@ -661,6 +662,7 @@ pub fn run() {
         .init();
 
     let builder = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(wire::SCHEME, wire::serve)
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let reqs = nav::parse_args(argv);
             if reqs.is_empty() {
@@ -699,6 +701,20 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             commands::site_bridge,
+            wire::wire_session,
+            wire::wire_call,
+            wire::wire_bytes,
+            wire::wire_send,
+            wire::wire_form,
+            wire::wire_stream,
+            wire::wire_cancel,
+            wire::wire_door,
+            wire::wire_leave,
+            wire::wire_save,
+            wire::wire_proof,
+            wire::wire_open,
+            wire::wire_page,
+            wire::wire_ring,
             commands::shell_ready,
             vpn::commands::vpn_list,
             vpn::commands::vpn_account_status,
@@ -786,6 +802,7 @@ pub fn run() {
             app.manage(autoupdate::Pending::default());
             app.manage(chrome::Chrome::default());
             app.manage(desk::Desk::default());
+            app.manage(wire::Wire::new(&data_dir, &app.package_info().version.to_string()));
             if vpn::recover(&data_dir).is_err() {
                 tracing::warn!("Could not restore VPN system proxy");
             }
@@ -800,7 +817,7 @@ pub fn run() {
                 downloads,
                 pending: Mutex::new(opens),
                 shell_ready: AtomicBool::new(false),
-                mode: Mutex::new("site".into()),
+                mode: Mutex::new("native".into()),
                 media: Mutex::new(MediaState::default()),
                 site_theme: Mutex::new(None),
                 quitting: AtomicBool::new(false),
@@ -851,7 +868,7 @@ pub fn run() {
             )?;
             #[cfg(target_os = "linux")]
             {
-                let shape = linux_view::Shape { native: false, sidebar: sidebar as i32, top: chrome::TITLEBAR_H as i32 };
+                let shape = linux_view::Shape { native: true, sidebar: sidebar as i32, top: chrome::TITLEBAR_H as i32 };
                 linux_view::stack(&window, [("site", &site), ("shell", &_shell), ("titlebar", &_titlebar)], shape)?;
                 linux_view::open_site(&site, start_url);
             }

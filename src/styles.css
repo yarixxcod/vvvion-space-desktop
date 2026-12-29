@@ -109,7 +109,7 @@ input, textarea, .mono, .path { user-select: text; }
 .compact .mini-player { justify-content: center; padding: 4px; background: none; }
 .compact .mini-player .icon-btn:not(.play) { display: none; }
 /* A low window keeps every row in sight as long as it can, then the list scrolls. */
-@media (max-height: 760px) { .nav-item, .compact .nav-item { min-height: 32px; } .nav-title { margin-top: 8px; margin-bottom: 2px; } }
+@media (max-height: 880px) { .nav-item, .compact .nav-item { min-height: 32px; } .nav-title { margin-top: 8px; margin-bottom: 2px; } }
 
 /* ---------- logo (same idea as the site mark) ---------- */
 .logo { position: relative; display: grid; place-items: center; }

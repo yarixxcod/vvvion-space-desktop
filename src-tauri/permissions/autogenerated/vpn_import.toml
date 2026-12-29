@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vpn-import"
+description = "Enables the vpn_import command without any pre-configured scope."
+commands.allow = ["vpn_import"]
+
+[[permission]]
+identifier = "deny-vpn-import"
+description = "Denies the vpn_import command without any pre-configured scope."
+commands.deny = ["vpn_import"]

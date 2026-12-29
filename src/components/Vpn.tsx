@@ -133,7 +133,7 @@ const accountMessages: Record<VpnAccountState, string> = {
   loading: "Проверяем подписку в вашем аккаунте…",
   ready: "Подписка из вашего аккаунта",
   empty: "В аккаунте пока нет подписки",
-  guest: "Войдите на сайт внутри приложения, чтобы подтянуть подписку",
+  guest: "Войдите в аккаунт, чтобы подтянуть подписку",
   unavailable: "Не удалось обновить данные подписки",
   blocked: "Доступ по подписке ограничен",
   expired: "Срок подписки истёк",
@@ -387,7 +387,7 @@ export function VpnPanel({ incoming, onIncomingHandled, onStatus, onOpenServices
           <div className="vpn-actions">
             <button className="btn" onClick={() => { void api.vpnSyncAccount().catch(() => setAccountState("unavailable")); }}>Обновить</button>
             {(accountState === "guest" || accountState === "empty" || accountState === "expired" || accountState === "exhausted") &&
-              <button className="btn primary" onClick={onOpenServices}>{accountState === "guest" ? "Открыть сайт" : "Открыть сервисы"}</button>}
+              <button className="btn primary" onClick={onOpenServices}>{accountState === "guest" ? "Войти" : "Открыть сервисы"}</button>}
           </div>
         </div>
         {account && <Quota profile={account} />}

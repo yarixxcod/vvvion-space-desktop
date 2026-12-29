@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wire-save"
+description = "Enables the wire_save command without any pre-configured scope."
+commands.allow = ["wire_save"]
+
+[[permission]]
+identifier = "deny-wire-save"
+description = "Denies the wire_save command without any pre-configured scope."
+commands.deny = ["wire_save"]

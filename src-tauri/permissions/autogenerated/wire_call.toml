@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wire-call"
+description = "Enables the wire_call command without any pre-configured scope."
+commands.allow = ["wire_call"]
+
+[[permission]]
+identifier = "deny-wire-call"
+description = "Denies the wire_call command without any pre-configured scope."
+commands.deny = ["wire_call"]

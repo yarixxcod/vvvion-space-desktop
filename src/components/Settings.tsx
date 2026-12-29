@@ -215,7 +215,7 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
       <header className="panel-head">
         <div>
           <h1>Настройки</h1>
-          <p className="muted small">Аккаунт, профиль, язык и оформление сайта настраиваются в самом VVVion Space и синхронизируются с аккаунтом.</p>
+          <p className="muted small">Настройки этой программы. Имя, пароль, уведомления и ИИ меняются в профиле.</p>
         </div>
       </header>
 
@@ -255,7 +255,7 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
           {cat === "look" && app && (
             <>
               <Group title="Тема">
-                <Item icon="palette" label="Тема панелей приложения" hint="Тема сайта переключается в настройках сайта" />
+                <Item icon="palette" label="Тема программы" hint="«Как на сайте» повторяет тему страницы VVVion" />
                 <div className="m3-item-below">
                   <span id={themeId} hidden>
                     Тема панелей приложения
@@ -273,7 +273,7 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                 </div>
               </Group>
               <Group title="Сайт и панель">
-                <Item icon="zoom" label="Масштаб сайта" hint="Также Ctrl + колесо мыши, Ctrl + «+» / «−»">
+                <Item icon="zoom" label="Масштаб" hint="Также Ctrl + колесо мыши, Ctrl + «+» / «−»">
                   {(ids) => (
                     <span className="m3-slider-wrap">
                       <input
@@ -341,9 +341,9 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                   onChange={(v) => saveApp({ globalMediaKeys: v })}
                 />
               </Group>
-              <Group title="Файлы с сайта">
+              <Group title="Скачанные файлы">
                 <ToggleItem icon="bell" label="Уведомлять о скачанных файлах" checked={app.notifyDownloads} onChange={(v) => saveApp({ notifyDownloads: v })} />
-                <FolderItem label="Папка для файлов с сайта" value={app.downloadsDir} onChange={(v) => saveApp({ downloadsDir: v })} />
+                <FolderItem label="Папка для скачанных файлов" value={app.downloadsDir} onChange={(v) => saveApp({ downloadsDir: v })} />
               </Group>
             </>
           )}
@@ -502,14 +502,17 @@ export function SettingsPanel({ appSettings, onAppSettings, updatesRequested, do
                 <dl className="m3-keys">
                   {[
                     ...(app?.quickKey ? [[app.quickKey.replace("Space", "Пробел"), "Новый вопрос из любой программы"]] : []),
-                    ["Ctrl+1…8", "Разделы сайта"],
+                    ["Ctrl+1…9", "Разделы в порядке меню"],
+                    ["Ctrl+K", "Поиск"],
+                    ["Ctrl+N", "Новый диалог с ИИ"],
+                    ["Alt+←", "Назад"],
                     ["Ctrl+T", "VVVion Torrents"],
                     ["Ctrl+Shift+V", "Connect"],
                     ["Ctrl+J", "Загрузки"],
                     ["Ctrl+,", "Настройки"],
                     ["Ctrl+O", "Открыть .torrent"],
                     ["F11", "Во весь экран"],
-                    ["Esc", "Выйти из полноэкранного режима / вернуться к сайту"],
+                    ["Esc", "Закрыть окошко или выйти из полноэкранного режима"],
                   ].map(([k, v]) => (
                     <div key={k}>
                       <dt>

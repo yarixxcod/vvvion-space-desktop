@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vpn-sync-account"
+description = "Enables the vpn_sync_account command without any pre-configured scope."
+commands.allow = ["vpn_sync_account"]
+
+[[permission]]
+identifier = "deny-vpn-sync-account"
+description = "Denies the vpn_sync_account command without any pre-configured scope."
+commands.deny = ["vpn_sync_account"]

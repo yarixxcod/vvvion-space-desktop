@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useState, type MouseEvent as RMouseEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, on, type HeaderAction, type SiteBars, type SiteCall, type WindowAction, type WindowInfo } from "./api";
 import { Face } from "./components/Face";
@@ -38,6 +39,7 @@ function Titlebar() {
   const bars = useKept<SiteBars | null>("site-bars", api.siteBars, null);
   const call = useKept<SiteCall | null>("site-call", api.siteCall, null);
   const [panel, setPanel] = useState("");
+  const [own, setOwn] = useState<SiteBars["me"]>(null);
   const now = useNow(Boolean(call?.since));
 
   useEffect(() => {
@@ -47,7 +49,8 @@ function Titlebar() {
     };
     void api.windowState().then(apply).catch(() => applyTheme("system"));
     const un = on<WindowInfo>("window-state", apply);
-    const unPanel = on<string>("panel", setPanel);
+    const unPanel = on<string>("panel", setPanel), unMe = on<SiteBars["me"]>("me", setOwn);
+    void Promise.all([unPanel, unMe]).then(() => emitTo("shell", "titlebar-ready")).catch(() => {});
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onScheme = () => setW((cur) => (applyTheme(cur.theme), cur));
     mq.addEventListener("change", onScheme);
@@ -67,6 +70,7 @@ function Titlebar() {
     return () => {
       void un.then((f) => f());
       void unPanel.then((f) => f());
+      void unMe.then((f) => f());
       mq.removeEventListener("change", onScheme);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("contextmenu", noMenu);
@@ -82,6 +86,7 @@ function Titlebar() {
     void getCurrentWindow().startResizeDragging(edge).catch(() => {});
   };
   const title = panel || bars?.title || "VVVion Space";
+  const me = own ?? bars?.me ?? null;
   const talk = call && call.phase !== "incoming" ? call : null;
   const menu = w.compact ? "Показать названия разделов" : "Оставить только значки";
 
@@ -95,7 +100,7 @@ function Titlebar() {
       <div className="tb-drag" data-tauri-drag-region="deep">
         <h1 className="tb-title">{title}</h1>
       </div>
-      {!panel && bars?.search ? (
+      {panel || bars?.search ? (
         <button className="tb-search" onClick={go("search")} aria-label="Поиск (Ctrl+K)">
           <MaterialIcon name="search" size={18} /><span>Поиск</span><kbd>Ctrl K</kbd>
         </button>
@@ -114,8 +119,8 @@ function Titlebar() {
           {progress?.phase === "downloading" && <span> · {updateBytes(progress.bytesPerSecond)}/с</span>}
         </button>
       )}
-      <button className="tb-me" onClick={go("account")} title={bars?.me ? bars.me.name : "Войти"} aria-label={bars?.me ? `Профиль: ${bars.me.name}` : "Войти в аккаунт"}>
-        {bars?.me ? <Face name={bars.me.name} image={bars.me.image} size={28} /> : <><MaterialIcon name="account_circle" size={22} /><span>Войти</span></>}
+      <button className="tb-me" onClick={go("account")} title={me ? me.name : "Войти"} aria-label={me ? `Профиль: ${me.name}` : "Войти в аккаунт"}>
+        {me ? <Face name={me.name} image={me.image} size={28} /> : <><MaterialIcon name="account_circle" size={22} /><span>Войти</span></>}
       </button>
       <div className="tb-buttons">
         <button className="tb-btn" title="Во весь экран (F11)" aria-label="Во весь экран" onClick={act("toggleFullscreen")}>

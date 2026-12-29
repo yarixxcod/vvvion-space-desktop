@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vpn-usage-reset"
+description = "Enables the vpn_usage_reset command without any pre-configured scope."
+commands.allow = ["vpn_usage_reset"]
+
+[[permission]]
+identifier = "deny-vpn-usage-reset"
+description = "Denies the vpn_usage_reset command without any pre-configured scope."
+commands.deny = ["vpn_usage_reset"]

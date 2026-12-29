@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wire-bytes"
+description = "Enables the wire_bytes command without any pre-configured scope."
+commands.allow = ["wire_bytes"]
+
+[[permission]]
+identifier = "deny-wire-bytes"
+description = "Denies the wire_bytes command without any pre-configured scope."
+commands.deny = ["wire_bytes"]

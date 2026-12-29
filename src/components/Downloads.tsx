@@ -53,7 +53,7 @@ export function DownloadsPanel() {
       {shown.length === 0 && (
         <div className="empty">
           <Icon name="downloads" size={40} />
-          <p>{items.length ? "Ничего не нашлось" : "Здесь появятся файлы, которые вы скачаете с сайта"}</p>
+          <p>{items.length ? "Ничего не нашлось" : "Здесь появятся файлы, которые вы скачаете"}</p>
         </div>
       )}
       <div className="list">

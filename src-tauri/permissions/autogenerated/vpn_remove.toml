@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vpn-remove"
+description = "Enables the vpn_remove command without any pre-configured scope."
+commands.allow = ["vpn_remove"]
+
+[[permission]]
+identifier = "deny-vpn-remove"
+description = "Denies the vpn_remove command without any pre-configured scope."
+commands.deny = ["vpn_remove"]

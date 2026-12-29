@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vpn-select"
+description = "Enables the vpn_select command without any pre-configured scope."
+commands.allow = ["vpn_select"]
+
+[[permission]]
+identifier = "deny-vpn-select"
+description = "Denies the vpn_select command without any pre-configured scope."
+commands.deny = ["vpn_select"]

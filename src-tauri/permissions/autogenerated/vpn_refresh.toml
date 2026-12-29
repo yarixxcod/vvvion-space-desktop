@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vpn-refresh"
+description = "Enables the vpn_refresh command without any pre-configured scope."
+commands.allow = ["vpn_refresh"]
+
+[[permission]]
+identifier = "deny-vpn-refresh"
+description = "Denies the vpn_refresh command without any pre-configured scope."
+commands.deny = ["vpn_refresh"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wire-send"
+description = "Enables the wire_send command without any pre-configured scope."
+commands.allow = ["wire_send"]
+
+[[permission]]
+identifier = "deny-wire-send"
+description = "Denies the wire_send command without any pre-configured scope."
+commands.deny = ["wire_send"]

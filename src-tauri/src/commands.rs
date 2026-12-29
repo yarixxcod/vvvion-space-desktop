@@ -219,10 +219,14 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
         SiteAction::Ready => {
             state.site_seen.store(true, Ordering::SeqCst);
             crate::desk::forget(&app);
+            crate::wire::refresh_later(&app);
             #[cfg(target_os = "linux")]
             crate::peer::close();
         }
-        SiteAction::Bars { state } => crate::desk::set_bars(&app, state),
+        SiteAction::Bars { state } => {
+            crate::desk::set_bars(&app, state);
+            crate::wire::refresh_later(&app);
+        }
         SiteAction::Call { state } => crate::desk::set_call(&app, state),
         SiteAction::Peer { op } => {
             #[cfg(target_os = "linux")]
@@ -243,7 +247,11 @@ pub(crate) async fn site_bridge(app: AppHandle, webview: Webview, action: SiteAc
             if duplicate_notification(&id) {
                 return Ok(());
             }
-            if only_when_background && crate::desk::in_front(&app) {
+            if only_when_background && crate::desk::in_window(&app) {
+                // The person is here: a quiet card inside the window instead of a notification of the system.
+                if !crate::desk::in_front(&app) {
+                    let _ = app.emit_to("shell", "site-notice", serde_json::json!({ "title": title, "body": clip(body.trim(), 180), "path": nav::safe_site_path(&url) }));
+                }
                 return Ok(());
             }
             if !notify_allowed() {
@@ -430,15 +438,19 @@ pub fn quick_ask(app: &AppHandle) {
 
 /// Opens an empty chat with the cursor in the question field.
 pub fn ask(app: &AppHandle) {
-    set_mode(app, "site");
-    let Some(site) = app.get_webview("site") else { return };
-    if site.url().is_ok_and(|url| nav::is_site(&url)) {
-        // A site that does not know the event yet simply opens the main page.
-        let _ = site.eval("(function(){try{if(typeof window.__vvvionNavigate==='function')window.__vvvionNavigate('/');else location.assign('/');setTimeout(function(){window.dispatchEvent(new Event('vv-desktop-ask'))},120)}catch(e){location.assign('/')}})()");
+    set_mode(app, "native");
+    let _ = app.emit_to("shell", "ask", ());
+}
+
+/// An address of the site from a link, a notification or the tray. The bundled UI draws most sections itself
+/// and sends the rest to the page (`site_go`).
+pub fn open_path(app: &AppHandle, path: &str) {
+    let Some(path) = nav::safe_site_path(path) else { return };
+    if app.state::<AppState>().shell_ready.load(Ordering::SeqCst) {
+        let _ = app.emit_to("shell", "open-path", path);
     } else {
-        navigate_site(app, "/");
+        app.state::<AppState>().pending.lock().push(OpenRequest::SitePath(path));
     }
-    let _ = site.set_focus();
 }
 
 #[derive(Serialize, Clone)]

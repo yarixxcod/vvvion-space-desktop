@@ -2,7 +2,7 @@
 /* Custom window caption. Colors follow the shell's Material 3 rail; buttons follow Windows 11. */
 :root,
 [data-theme="dark"] {
-  --tb-bg: #111014;
+  --tb-bg: #100e17;
   --tb-fg: #f0edf7;
   --tb-muted: #a9a2b8;
   --tb-hover: #ffffff14;
@@ -14,7 +14,7 @@
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --tb-bg: #ffffff;
+  --tb-bg: #efebf8;
   --tb-fg: #201a2c;
   --tb-muted: #665e74;
   --tb-hover: #0000000f;
@@ -45,7 +45,7 @@ button { font: inherit; color: inherit; }
 .tb .tb-drag { flex: 1 1 0; display: flex; align-items: center; min-width: 48px; padding-left: 6px; }
 .tb .tb-gap { min-width: 12px; padding: 0; }
 .tb-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.tb-search { display: flex; align-self: center; align-items: center; gap: 8px; width: clamp(150px, 30vw, 380px); height: 30px; padding: 0 10px; border: 0; border-radius: 15px; background: var(--tb-field); color: var(--tb-muted); cursor: text; }
+.tb-search { border: 1px solid #ffffff14 !important; box-shadow: inset 0 1px 0 #ffffff1f; transition: background .15s; display: flex; align-self: center; align-items: center; gap: 8px; width: clamp(150px, 30vw, 380px); height: 30px; padding: 0 10px; border: 0; border-radius: 15px; background: var(--tb-field); color: var(--tb-muted); cursor: text; }
 [data-theme="light"] .tb-search { background: #f1edf9; }
 .tb-search:hover { background: var(--tb-hover); color: var(--tb-fg); }
 .tb-search span:nth-child(2) { flex: 1; text-align: start; }

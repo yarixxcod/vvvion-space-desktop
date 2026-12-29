@@ -1,4 +1,4 @@
-# VVVion Space для Linux (0.7.0)
+# VVVion Space для Linux (1.0.0)
 
 ## Установка
 

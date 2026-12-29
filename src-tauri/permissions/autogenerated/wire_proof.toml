@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wire-proof"
+description = "Enables the wire_proof command without any pre-configured scope."
+commands.allow = ["wire_proof"]
+
+[[permission]]
+identifier = "deny-wire-proof"
+description = "Denies the wire_proof command without any pre-configured scope."
+commands.deny = ["wire_proof"]
